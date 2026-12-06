@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Red Diamond Presents · OBMP Co-op</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script></head><body>
+<div id="splash" aria-label="Red Diamond presents OBMP Co-op" role="img"><img src="crest.svg" alt=""><p>Red Diamond presents</p><h1>OBMP CO-OP</h1></div>
+<main id="lobby" hidden><header><img src="crest.svg" alt=""><div><span>Red Diamond presents</span><strong>OBMP CO-OP</strong></div><small id="mode">LOCAL PROTOTYPE</small></header>
+<section class="hero"><p class="label">THE CAMPAIGN LOBBY</p><h1>Return to Cyrodiil.</h1><p>Pick up where your party left off, or start a new adventure together.</p><button id="new">＋ New Campaign</button></section>
+<section class="library" aria-labelledby="heading"><div class="section-head"><h2 id="heading">Saved Campaigns</h2><button class="plain" id="refresh">Refresh</button></div><p id="status" role="status"></p><ul id="rooms"></ul></section>
+<section class="library" id="in-room" hidden><p class="label">CAMPAIGN ROOM</p><h2 id="room-name"></h2><p id="room-info"></p><button id="leave">Back to Lobby</button></section>
+<footer>RED DIAMOND <span>◆</span> OBLIVION MULTIPLAYER</footer></main>
+<dialog id="create"><form id="new-room"><p class="label">A NEW ADVENTURE</p><h2>New Campaign</h2><label for="name">Campaign name</label><input id="name" required maxlength="48" autocomplete="off" placeholder="e.g. The Kvatch Company"><label for="capacity">Party size</label><select id="capacity"><option value="2">2 players</option><option value="3">3 players</option><option value="4" selected>4 players</option></select><p id="create-error" role="alert"></p><div class="actions"><button type="button" class="plain" id="cancel">Cancel</button><button>Create Campaign</button></div></form></dialog>
+</body></html>
