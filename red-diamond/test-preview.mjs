@@ -12,7 +12,7 @@ async function start(){
 }
 async function stop(){if(child?.exitCode===null){child.kill();await once(child,'exit');}}
 async function call(path, body, token){
- const r=await fetch(url+'/api/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json',...(token?{Cookie:token}:{})},body:JSON.stringify(body)});
+ const r=await fetch(url+'/api/'+path,body===undefined?{headers:token?{Cookie:token}:{}}:{method:'POST',headers:{'Content-Type':'application/json',...(token?{Cookie:token}:{})},body:JSON.stringify(body)});
  return [r.status,await r.json(),r.headers.get('set-cookie')?.split(';')[0]];
 }
 try{
@@ -29,10 +29,22 @@ try{
  assert.equal((await call('resume',{id:'missing'}))[0],404);
  await call('leave',{},one);await call('leave',{},three);
  assert.equal((await call('rooms'))[1].rooms.find(x=>x.id===a.id).active,0);
+ const [,privateRoom,host]=await call('create',{name:'Private Party',capacity:2,private:true});assert.ok(privateRoom.inviteCode);
+ assert.equal((await call('rooms'))[1].rooms.some(r=>r.id===privateRoom.id),false);
+ assert.equal((await call('resume',{id:privateRoom.id}))[0],404);
+ assert.equal((await call('invite',{code:'not a code'}))[0],404);
+ assert.equal((await call('rooms',undefined,host))[1].rooms.find(r=>r.id===privateRoom.id).inviteCode,privateRoom.inviteCode);
+ const [inviteOk,joined,guest]=await call('invite',{code:privateRoom.inviteCode.toLowerCase()});assert.equal(inviteOk,200);assert.equal(joined.id,privateRoom.id);assert.equal(joined.inviteCode,null);assert.equal(joined.member,true);
+ assert.equal((await call('invite',{code:privateRoom.inviteCode}))[0],409);
+ await call('leave',{},host);await call('leave',{},guest);
  await stop(); await start();
+ const savedGuest=(await call('rooms',undefined,guest))[1].rooms.find(r=>r.id===privateRoom.id);
+ assert.equal(savedGuest.member,true);assert.equal(savedGuest.active,0);assert.equal(savedGuest.inviteCode,null);
+ assert.equal((await call('resume',{id:privateRoom.id},guest))[0],200);
+
  const after=(await call('rooms'))[1].rooms;
  assert.equal(after.length,2);
  assert.equal(after.find(x=>x.id===b.id).active,0);
  assert.equal((await call('resume',{id:a.id}))[1].name,'Kvatch Company');
- console.log('PASS: splash, empty lobby, validation, independent IDs, party limit, leave, restart persistence and resume.');
+ console.log('PASS: public drop-in, invite-only visibility, rejected room-ID and bad-code joins, capacity, owner-only code, guest resume after process restart without host.');
 } finally {await stop();rmSync(dir,{recursive:true,force:true});}

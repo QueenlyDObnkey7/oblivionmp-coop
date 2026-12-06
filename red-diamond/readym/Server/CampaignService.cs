@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Security.Cryptography;
 using ReadyM.Api.Idents;
 using ReadyM.Relay.Server.Sdk.Players;
 using ReadyM.SDK.Archetypes.Core;
@@ -7,8 +8,13 @@ using ReadyM.SDK.Server.Dimensions;
 using ReadyM.SDK.Server.Events;
 namespace RedDiamond.Coop.Server;
 
-internal sealed record Campaign(Guid Id, string Name, int Capacity, DateTimeOffset Updated, string Owner);
-internal sealed record Request(string? Name, int Capacity, Guid Id);
+internal sealed record Campaign(Guid Id, string Name, int Capacity, DateTimeOffset Updated, string Owner)
+{
+    public string[] Members { get; init; } = [];
+    public string? InviteCode { get; init; }
+    public bool Includes(string account) => Owner==account || Members.Contains(account, StringComparer.Ordinal);
+}
+internal sealed record Request(string? Name, int Capacity, Guid Id, bool Private = false, string? Code = null);
 
 [Service]
 public sealed partial class CampaignService(IDimensions dimensions, IPlayers players, IServerEvents events)
@@ -16,7 +22,7 @@ public sealed partial class CampaignService(IDimensions dimensions, IPlayers pla
     private readonly string root = Path.GetFullPath(Path.Combine("data", "red-diamond-coop"));
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private List<Campaign> rooms = [];
-    private readonly Dictionary<PlayerId,(Guid Room, DimensionId Dimension)> active = [];
+    private readonly Dictionary<PlayerId,(Guid Room, DimensionId Dimension, string Account)> active = [];
     private readonly Dictionary<PlayerId,long> previousRequest = [];
     private bool enabled;
 
@@ -53,7 +59,9 @@ public sealed partial class CampaignService(IDimensions dimensions, IPlayers pla
     }
     private object Card(Campaign room, string account) => new {
         room.Id, room.Name, room.Capacity, room.Updated,
-        owned=room.Owner==account,
+        member=room.Includes(account),
+        inviteOnly=room.InviteCode is not null,
+        inviteCode=room.Owner==account ? room.InviteCode : null,
         active=active.Values.Count(r=>r.Room==room.Id)
     };
 
@@ -71,7 +79,7 @@ public sealed partial class CampaignService(IDimensions dimensions, IPlayers pla
         previousRequest[player]=now;
         try
         {
-            if (action=="rooms") return Ok(new { rooms=rooms.OrderByDescending(r=>r.Updated).Select(r=>Card(r,account)).ToArray() });
+            if (action=="rooms") return Ok(new { rooms=rooms.Where(r=>r.InviteCode is null || r.Includes(account)).OrderByDescending(r=>r.Updated).Select(r=>Card(r,account)).ToArray() });
             if (action=="arrival")
             {
                 bool ready=active.TryGetValue(player,out var current) && dimensions.GetCurrentDimension(player)==current.Dimension;
@@ -86,8 +94,8 @@ public sealed partial class CampaignService(IDimensions dimensions, IPlayers pla
                 }
                 return Ok(new { });
             }
-            if (action is not ("create" or "resume")) return Error("Unknown lobby action.");
-            if (active.ContainsKey(player)) return Error("Return to the lobby before switching campaigns.");
+            if (action is not ("create" or "resume" or "invite")) return Error("Unknown lobby action.");
+            if (active.Values.Any(r=>r.Account==account)) return Error("Leave the active campaign before switching.");
             if (players.GetCurrentArea(player) is not { }) return Error("Waiting for the game to load. Try again in a moment.");
             var req=JsonSerializer.Deserialize<Request>(payload,Json);
             if (req is null) return Error("Invalid campaign request.");
@@ -99,16 +107,26 @@ public sealed partial class CampaignService(IDimensions dimensions, IPlayers pla
                     return Error("Choose a valid name and party size.");
                 if (rooms.Count>=24 || rooms.Count(r=>r.Owner==account)>=4)
                     return Error("Campaign limit reached.");
-                room=new(Guid.NewGuid(),name,req.Capacity,DateTimeOffset.UtcNow,account);
+                room=new(Guid.NewGuid(),name,req.Capacity,DateTimeOffset.UtcNow,account) {
+                    InviteCode=req.Private ? Convert.ToHexString(RandomNumberGenerator.GetBytes(12)) : null
+                };
                 // Reserve the durable name before any player can enter.
                 Save([..rooms,room]);
             }
             else
             {
-                var saved=rooms.Find(r=>r.Id==req.Id);
-                if (saved is null) return Error("Campaign not found.");
+                var code=req.Code?.Trim();
+                var saved=action=="invite"
+                    ? (code is { Length:24 } ? rooms.Find(r=>r.InviteCode is { } key && string.Equals(key,code,StringComparison.OrdinalIgnoreCase)) : null)
+                    : rooms.Find(r=>r.Id==req.Id && (r.InviteCode is null || r.Includes(account)));
+                if (saved is null) return Error(action=="invite" ? "Invite code not found." : "Campaign not found.");
                 if (active.Values.Count(r=>r.Room==saved.Id)>=saved.Capacity) return Error("This party is full.");
-                room=saved with { Updated=DateTimeOffset.UtcNow };
+                bool member=saved.Includes(account);
+                if (!member && saved.Members.Length>=32) return Error("This campaign has reached its member limit.");
+                room=saved with {
+                    Updated=DateTimeOffset.UtcNow,
+                    Members=member ? saved.Members : [..saved.Members,account]
+                };
                 Save(rooms.Select(r=>r.Id==room.Id?room:r).ToList());
             }
             var key="rd-coop-"+room.Id.ToString("N");
@@ -118,7 +136,7 @@ public sealed partial class CampaignService(IDimensions dimensions, IPlayers pla
                     Persistent=true, DeleteWhenEmpty=false
                 });
             dimensions.SetPlayerDimension(player,dimension);
-            active[player]=(room.Id,dimension);
+            active[player]=(room.Id,dimension,account);
             return Ok(Card(room,account));
         }
         catch (JsonException) { return Error("Invalid campaign request."); }

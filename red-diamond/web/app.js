@@ -28,20 +28,24 @@ async function refresh() {
   if (selected) return;
   const {rooms} = await api('rooms');
   el('rooms').replaceChildren();
-  el('status').textContent = rooms.length ? '' : 'No saved campaigns yet. Create one to begin.';
+  el('open-rooms').replaceChildren();
+  el('status').textContent = rooms.some(r=>r.member!==false) ? '' : 'No saved campaigns yet. Create one or join another party.';
+  el('open-status').textContent = rooms.some(r=>r.member===false) ? '' : 'No open campaigns right now.';
   for (const room of rooms) {
     const li = document.createElement('li'); li.className='card';
     const info = document.createElement('div'), title=document.createElement('strong'), detail=document.createElement('p');
     title.textContent=room.name; detail.textContent=`${room.active}/${room.capacity} in room · Saved ${new Date(room.updated).toLocaleDateString()}`;
     info.append(title,detail);
-    const button=document.createElement('button'); button.textContent=room.owned===false?'Join Campaign':'Resume Campaign';
+    const button=document.createElement('button'); button.textContent=room.active>=room.capacity?'Party Full':room.member===false?'Join Campaign':'Resume Campaign'; button.disabled=room.active>=room.capacity;
     button.onclick=()=>run(async()=>enter(await api('resume',{id:room.id})));
-    li.append(info,button); el('rooms').append(li);
+    li.append(info,button); el(room.member===false?'open-rooms':'rooms').append(li);
   }
 }
 function enter(room) {
   selected=room; el('room-name').textContent=room.name;
   el('room-info').textContent=game?'Loading this campaign’s world…':'Campaign selected. This preview tests saved rooms only; the game is not connected.';
+  el('room-invite').hidden=!room.inviteCode;
+  el('room-invite').textContent=room.inviteCode?'Share this invite code with friends: '+room.inviteCode:'';
   if(game) void awaitArrival(room);
   for (const cls of ['hero','library']) for (const n of document.getElementsByClassName(cls)) n.hidden=n.id!=='in-room';
 }
@@ -64,10 +68,16 @@ async function run(fn, error=el('status')) {
   try { await fn(); } catch(e){error.textContent=e.message;} finally{busy=false;}
 }
 el('new').onclick=()=>{el('create-error').textContent='';el('create').showModal();};
+el('join-code').onclick=()=>{el('invite-error').textContent='';el('invite').showModal();};
+el('cancel-code').onclick=()=>{if(!busy)el('invite').close();};
+el('invite-form').onsubmit=e=>{e.preventDefault();run(async()=>{
+  const room=await api('invite',{code:el('code').value.trim()});
+  el('invite').close();e.target.reset();enter(room);
+},el('invite-error'));};
 el('cancel').onclick=()=>{if(!busy)el('create').close();};
 el('refresh').onclick=()=>run(refresh);
 el('new-room').onsubmit=e=>{e.preventDefault();run(async()=>{
-  const room=await api('create',{name:el('name').value,capacity:Number(el('capacity').value)});
+  const room=await api('create',{name:el('name').value,capacity:Number(el('capacity').value),private:el('privacy').value==='private'});
   el('create').close(); e.target.reset(); enter(room);
 },el('create-error'));};
 el('leave').onclick=()=>run(async()=>{
