@@ -2,7 +2,7 @@
 
 A dedicated Oblivion: Remastered co-op server project based on Dashrendar2507's MIT-licensed Co-op Quest Sync (upstream commit `3af2532810ab4b38015226d4c0cf44c18a81fd95`). The upstream license, source and Git history are retained. This work lives apart from Red Diamond RP.
 
-**Status: first playable-lobby candidate, not a full co-op release.** A black splash with a temporary diamond crest opens into a campaign list. Create a campaign, resume a saved campaign, or join an available party in progress. Public campaigns appear under Open Campaigns; private campaigns require an invite code. A guest becomes a member and can resume the same room without the owner online. The preview does not connect to Oblivion. The ReadyM 1.3.0 mod uses named persistent dimensions for the full world, but game-side behavior is not yet verified.
+**Status: first playable-lobby candidate, not a full co-op release.** A black splash with the engraved Red Diamond wordmark and a temporary diamond crest opens into a campaign list. Create a campaign, resume a saved campaign, or join an available party in progress. Public campaigns appear under Open Campaigns; private campaigns require an invite code. A guest becomes a member and can resume the same room without the owner online. The preview does not connect to Oblivion. The ReadyM 1.3.0 mod uses named persistent dimensions for the full world, but game-side behavior is not yet verified.
 
 ## Browser preview
 From this folder, run `node preview.mjs` (Node 20+), then open http://localhost:8098. Create two campaigns, leave each, restart the process, and resume one. The preview saves the campaign catalog locally; no Oblivion saves or accounts are used. `node test-preview.mjs` runs the automated preview tests.

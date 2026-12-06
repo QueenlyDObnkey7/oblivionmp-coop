@@ -9,7 +9,7 @@ let rooms=[];
 try {rooms=JSON.parse(readFileSync(save,'utf8'));} catch(e){if(e.code!=='ENOENT') throw e;}
 const sessions=new Map();
 function persist(next){mkdirSync(dirname(save),{recursive:true});writeFileSync(save+'.tmp',JSON.stringify(next,null,2),{mode:0o600});renameSync(save+'.tmp',save);rooms=next;}
-const files={'/':['index.html','text/html'], '/style.css':['style.css','text/css'], '/app.js':['app.js','text/javascript'], '/crest.svg':['crest.svg','image/svg+xml']};
+const files={'/':['index.html','text/html'], '/style.css':['style.css','text/css'], '/app.js':['app.js','text/javascript'], '/crest.svg':['crest.svg','image/svg+xml'], '/red-diamond-wordmark.webp':['red-diamond-wordmark.webp','image/webp']};
 function reply(res, status,data){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
 function identity(req){return (req.headers.cookie||'').match(/(?:^|; )coop=([0-9a-f-]{36})(?:;|$)/)?.[1];}
 function member(room,id){return !!id&&(room.owner===id||(room.members||[]).includes(id));}
