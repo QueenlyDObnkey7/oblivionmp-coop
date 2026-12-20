@@ -1,8 +1,8 @@
 {
   "uniqueId": "RedDiamond.Coop",
-  "version": "0.2.0",
+  "version": "0.2.4",
   "name": "Red Diamond Presents: OBMP Co-op",
   "author": "Red Diamond",
-  "description": "Dedicated campaign lobby and persistent world dimensions, test build only.",
+  "description": "Dedicated campaign lobby, personal camps and party travel journal. Isolated test build.",
   "dependencies": [{"uniqueId": "OblivionMP.SDK", "minimumVersion": "1.3.0"}]
 }

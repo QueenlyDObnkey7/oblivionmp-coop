@@ -1,3 +1,9 @@
+# Red Diamond OBMP Co-op
+
+**[Open the ReadyM 1.3 campaign lobby project](red-diamond/README.md)** for the isolated multi-room test build, setup and current limits. The original single-campaign mod below shares progress server-wide. Keep it disabled on the campaign lobby host.
+
+---
+
 # Co-op Quest Sync for OblivionMP
 
 **Play the Oblivion Remastered story together.** Co-op Quest Sync is a mod for [OblivionMP](https://docs.ready.mp)
@@ -215,7 +221,3 @@ Made by Nicolas and Claude Opus 5.5, built on the [OblivionMP / ReadyM SDK](http
 
 The mod's code and tools are under the [MIT License](LICENSE): you can use, change and share them, as long as you
 keep the copyright notice. The license doesn't cover the game or its files, which belong to Bethesda.
-
-## Red Diamond campaign fork
-
-See [the Red Diamond campaign lobby](red-diamond/README.md) for the separate ReadyM 1.3.0 test project. The 1.2 installation instructions below are for upstream, not the campaign server.

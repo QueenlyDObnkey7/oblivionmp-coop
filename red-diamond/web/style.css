@@ -3,3 +3,64 @@
 #invite-error{color:#ffaaa5;min-height:1.2em}#room-invite{color:#f1c297;overflow-wrap:anywhere} button:disabled{cursor:not-allowed}
 
 #splash .wordmark{width:min(82vw,640px);height:auto;aspect-ratio:3/1;display:block;margin-block:clamp(-55px,-7vw,-22px) clamp(-51px,-6vw,-19px)}header .header-wordmark{display:block;width:145px;height:auto;margin:-12px 0 -11px}@media(max-width:550px){header .header-wordmark{width:110px;margin:-8px 0}}
+
+#splash.reveal .wordmark,#splash.reveal p,#splash.reveal h1,#splash.reveal button{animation:brand-in .85s ease-out both}
+#splash.reveal p{animation-delay:.08s}#splash.reveal h1{animation-delay:.2s}#splash.reveal button{animation-delay:.35s}
+@keyframes brand-in{from{opacity:0}to{opacity:1}}
+#splash button{margin-top:clamp(18px,4vh,36px);background:#17101a;border-color:#65434d}
+#splash kbd{font:inherit;font-size:.76rem;color:#e4bc98;margin-left:.4rem}
+#keyboard{margin-top:.7rem;letter-spacing:normal;text-transform:none}
+@media(prefers-reduced-motion:reduce){#splash.reveal .wordmark,#splash.reveal p,#splash.reveal h1,#splash.reveal button{animation:none}}
+
+#in-room { border:0; padding-top:clamp(1.25rem,6vh,4rem) }
+.room-heading { text-align:center }
+#room-name { font-size:clamp(2rem,5vw,4rem); line-height:1.1; overflow-wrap:anywhere; margin:.25em 0 }
+#room-info { line-height:1.5 }
+#room-invite { font-size:.92rem; letter-spacing:.045em; user-select:all }
+#travel {
+  display:grid; grid-template-columns:1fr 1fr;
+  margin-top:clamp(1.5rem,5vh,3rem); position:relative;
+  border-block:1px solid #775042;
+  background:linear-gradient(115deg,#28141eee,#140f14 65%);
+}
+#travel:before {
+  content:""; position:absolute; left:50%; top:0; width:12px; height:12px;
+  transform:translate(-50%,-55%) rotate(45deg);
+  background:#ad334d; border:1px solid #ecb784; box-shadow:0 0 0 4px #200f17;
+}
+#travel section { padding:clamp(1.2rem,3.4vw,2.6rem) }
+#travel .label { margin:0 0 .9rem }
+#travel h3 { font:normal clamp(1.5rem,2.8vw,2.05rem) Georgia,serif; margin:0; color:#ffecd6 }
+#travel .camp { border-right:1px solid #543738 }
+#camp-hint,#route-hint { color:#cdbbb2; line-height:1.5; max-width:37ch }
+#travel button { margin:.4rem .4rem 0 0 }
+#recent { list-style:none; padding:0; margin-bottom:0 }
+#recent li { position:relative; padding:.32rem 0 .32rem 1.6rem; color:#d7c4ba }
+#recent li:before {
+  position:absolute; left:.28rem; top:.77rem; content:""; background:#24151b;
+  border:1px solid #af8468; width:.38rem; height:.38rem; transform:rotate(45deg); z-index:1;
+}
+#recent li:not(:last-child):after {
+  content:""; position:absolute; left:.5rem; top:1rem; height:100%; border-left:1px solid #785644;
+}
+#recent li:first-child { color:#ffe0b8 }
+#recent li:first-child:before { background:#c54354; border-color:#f4be84 }
+#room-error { text-align:center; color:#ffb9a4; min-height:1.2em; margin:1rem 0 }
+.room-actions { display:flex; flex-wrap:wrap; gap:.7rem; justify-content:center }
+#replace p { line-height:1.45 }
+@media(max-width:650px){
+  #travel { grid-template-columns:1fr }
+  #travel .camp { border-right:none;border-bottom:1px solid #543738 }
+}
+
+@media(min-width:651px) and (max-height:860px){
+  header { padding-block:12px }
+  #in-room { padding-block:1.2rem 1rem }
+  #room-name { font-size:clamp(2rem,4vw,3rem) }
+  #travel { margin-top:1.5rem }
+  #travel section { padding:1.25rem 1.75rem }
+  #room-error:empty { display:none }
+  .room-actions { margin-top:1.5rem }
+  #recent li { padding-block:.24rem }
+  footer { padding-block:.8rem }
+}

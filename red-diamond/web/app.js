@@ -6,6 +6,7 @@ const pending=new Map();
 let sequence=0;
 if(game){
   el('mode').textContent='ISOLATED TEST BUILD';
+  el('keyboard').hidden=false;
   game.onCampaignReply((id, ok, payload)=>{
     const req=pending.get(id); if(!req) return;
     pending.delete(id); clearTimeout(req.timer);
@@ -25,8 +26,11 @@ async function api(route, body) {
   return data;
 }
 async function refresh() {
-  if (selected) return;
-  const {rooms} = await api('rooms');
+  const {rooms,current} = await api('rooms');
+  if(current) return enter(current, false);
+  selected=null;
+  showRoom(false);
+  el('room-invite').textContent='';
   el('rooms').replaceChildren();
   el('open-rooms').replaceChildren();
   el('status').textContent = rooms.some(r=>r.member!==false) ? '' : 'No saved campaigns yet. Create one or join another party.';
@@ -41,31 +45,110 @@ async function refresh() {
     li.append(info,button); el(room.member===false?'open-rooms':'rooms').append(li);
   }
 }
-function enter(room) {
-  selected=room; el('room-name').textContent=room.name;
-  el('room-info').textContent=game?'Loading this campaign’s world…':'Campaign selected. This preview tests saved rooms only; the game is not connected.';
-  el('room-invite').hidden=!room.inviteCode;
-  el('room-invite').textContent=room.inviteCode?'Share this invite code with friends: '+room.inviteCode:'';
-  if(game) void awaitArrival(room);
-  for (const cls of ['hero','library']) for (const n of document.getElementsByClassName(cls)) n.hidden=n.id!=='in-room';
-}
-async function awaitArrival(room){
-  for(let i=0;i<45;i++){
-    await new Promise(r=>setTimeout(r,1100));
-    if(selected!==room)return;
-    if(busy)continue;
-    try{
-      const {ready}=await api('arrival',{});
-      if(selected!==room)return;
-      if(ready){el('room-info').textContent='Campaign loaded. Press Alt+L in game to return to this screen.';game.sendCampaignEntered();return;}
-    }catch{}
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+let poll=0, refocus=false, hasCamp=false;
+function showRoom(open) {
+  for (const cls of ['hero','library']) {
+    for (const n of document.getElementsByClassName(cls)) n.hidden=(n.id==='in-room')!==open;
   }
-  if(selected===room)el('room-info').textContent='Arrival is not confirmed. Return to the lobby and resume this campaign to try again.';
+}
+function loading(message) {
+  el('room-info').textContent=message;
+  for(const id of ['travel','play','leave','retry']) el(id).hidden=true;
+}
+function enter(room, first=true) {
+  selected=room;
+  el('room-name').textContent=room.name;
+  el('room-kind').textContent=room.inviteOnly?'Private campaign':'Open campaign';
+  el('room-invite').hidden=!room.inviteCode;
+  el('room-invite').textContent=room.inviteCode?'Invite code  ·  '+room.inviteCode:'';
+  el('room-error').textContent='';
+  showRoom(true);
+  loading(room.leaving?'Returning to the lobby…':'Waiting for your character to arrive…');
+  void awaitArrival(room, first);
+}
+function details(data) {
+  el('room-info').textContent=game
+    ? data.present+' of '+selected.capacity+' players here  ·  Alt+L opens this page in game'
+    : 'Browser preview  ·  Sample route and campsite only';
+  el('travel').hidden=el('leave').hidden=false;
+  el('play').hidden=!game;
+  el('retry').hidden=true;
+  el('camp-name').textContent=data.campUnavailable?'Camp unavailable':data.camp||'No camp yet';
+  el('camp-hint').textContent=data.campUnavailable?'Your previous camp has been left untouched.'
+    :data.canReturn?'Return once this visit, or continue from where you are.'
+    :data.camp?'You can return here the next time you join this campaign.'
+    :'Save your position now to come back on your next visit. Only you can use it.';
+  el('return').hidden=!data.canReturn;
+  hasCamp=!!data.camp;
+  el('mark').disabled=!!data.campUnavailable;
+  el('mark').textContent=data.camp?'Move camp here':'Set camp here';
+  el('recent').replaceChildren(...data.recent.map(stop=>{
+    const li=document.createElement('li'); li.textContent=stop; return li;
+  }));
+  el('route-hint').textContent=data.journalUnavailable?'The travel journal is unavailable.'
+    :data.recent.length?'Most recent stop first.':'Visit a landmark together to start your journal.';
+}
+async function back() {
+  ++poll;
+  selected=null;
+  showRoom(false);
+  el('rooms').replaceChildren();
+  el('open-rooms').replaceChildren();
+  el('status').textContent='Checking your campaigns…';
+  el('room-invite').textContent='';
+  if(game) await wait(220);
+  await refresh();
+  focusLobby();
+}
+async function awaitArrival(room, first) {
+  const token=++poll;
+  let failures=0;
+  for(let i=0;i<75;i++) {
+    await wait(i ? 1100 : game ? 220 : 20);
+    if(token!==poll || selected!==room) return;
+    if(busy) continue;
+    let data;
+    try {
+      data=await api('arrival',{ticket:room.ticket});
+      failures=0;
+    } catch {
+      if(++failures<3) continue;
+      break;
+    }
+    if(token!==poll || selected!==room) return;
+    if(data.left) { await run(back); return; }
+    if(data.ready) {
+      details(data);
+      if(game && first && !data.canReturn) game.sendCampaignEntered();
+      else focusLobby();
+      return;
+    }
+    if(data.returning) loading('Travelling to camp…');
+    else if(data.leaving) loading('Returning to the lobby…');
+  }
+  if(token!==poll || selected!==room) return;
+  el('room-info').textContent='Travel could not be confirmed. Check again, or reconnect if the world is stuck loading.';
+  el('retry').hidden=false;
+  el('retry').focus();
 }
 async function run(fn, error=el('status')) {
-  if (busy) return;
+  if(busy) return;
   busy=true; error.textContent='';
-  try { await fn(); } catch(e){error.textContent=e.message;} finally{busy=false;}
+  try { await fn(); }
+  catch(e) {
+    (selected?el('room-error'):error).textContent=e.message;
+    if(selected) el('retry').hidden=false;
+  } finally {
+    busy=false;
+    if(refocus) { refocus=false; sync(); }
+  }
+}
+function sync() {
+  ++poll;
+  if(busy) { refocus=true; return; }
+  if(selected) loading('Checking campaign…');
+  run(refresh,selected?el('room-error'):el('status'));
 }
 el('new').onclick=()=>{el('create-error').textContent='';el('create').showModal();};
 el('join-code').onclick=()=>{el('invite-error').textContent='';el('invite').showModal();};
@@ -81,9 +164,64 @@ el('new-room').onsubmit=e=>{e.preventDefault();run(async()=>{
   el('create').close(); e.target.reset(); enter(room);
 },el('create-error'));};
 el('leave').onclick=()=>run(async()=>{
-  await api('leave',{});
-  selected=null; for (const cls of ['hero','library']) for (const n of document.getElementsByClassName(cls)) n.hidden=n.id==='in-room';
-  if(game) await new Promise(r=>setTimeout(r,450));
-  await refresh();
-},el('room-info'));
-setTimeout(()=>{el('splash').hidden=true;el('lobby').hidden=false;el('new').focus();run(refresh);}, matchMedia('(prefers-reduced-motion: reduce)').matches?50:1450);
+  const data=await api('leave',{ticket:selected.ticket});
+  if(data.left) await back();
+  else enter({...selected,leaving:true},false);
+},el('room-error'));
+el('retry').onclick=sync;
+el('play').onclick=()=>{if(game && !busy) game.sendCampaignEntered();};
+el('return').onclick=()=>run(async()=>{
+  await api('return',{ticket:selected.ticket});
+  loading('Travelling to camp…');
+  if(game) game.sendCampaignEntered();
+  else enter(selected,false);
+},el('room-error'));
+function mark(){
+  run(async()=>{
+    const data=await api('mark',{ticket:selected.ticket});
+    if(!data.ready) return enter(selected,false);
+    details(data);
+    el('camp-hint').textContent='Camp saved. You can return here on your next visit.';
+  },el('room-error'));
+}
+el('mark').onclick=()=>{
+  if(busy) return;
+  if(hasCamp) {
+    el('replace').returnValue='';
+    el('replace').showModal();
+  } else mark();
+};
+el('replace').onclose=()=>{if(el('replace').returnValue==='move') mark();};
+function focusLobby(){
+  if(document.querySelector('dialog[open]')) return;
+  if(!el('splash').hidden) el('continue').focus();
+  else if(!selected) el('new').focus();
+  else for(const id of ['retry','return','play','leave']) {
+    if(!el(id).hidden && el(id).getClientRects().length) { el(id).focus(); break; }
+  }
+}
+function continueToLobby(){
+  if(el('splash').hidden) return;
+  el('splash').hidden=true;
+  el('lobby').hidden=false;
+  focusLobby();
+  run(refresh);
+}
+el('continue').onclick=continueToLobby;
+document.addEventListener('keydown', e=>{
+  if(e.key==='Enter' && !el('splash').hidden && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat){
+    e.preventDefault();continueToLobby();
+  } else if(game && e.key==='Escape' && !e.repeat && !document.querySelector('dialog[open]')){
+    e.preventDefault();++poll;game.sendCampaignDismiss();
+  }
+});
+if(game){
+  game.onCampaignFocus(mouse=>{
+    if(mouse) el('keyboard').textContent='Click to select · Tab and Enter also work · Esc to close';
+    el('splash').classList.add('reveal');
+    if(el('splash').hidden && !document.querySelector('dialog[open]')) sync();
+    focusLobby();
+  });
+  game.sendCampaignPageReady();
+}else el('splash').classList.add('reveal');
+focusLobby();
