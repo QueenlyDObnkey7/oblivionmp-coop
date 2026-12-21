@@ -10,5 +10,7 @@
     <Compile Include="../../mod/CoopQuestSync.Server/PlayerSaves.cs" />
     <Compile Include="../../mod/CoopQuestSync.Server/NewStart.cs" />
     <Compile Include="../../mod/CoopQuestSync.Client/CharacterMenus.cs" />
+    <Compile Include="../readym/Client/RoomIntro.cs" />
+    <Compile Include="../readym/Server/RoomIntroRpc.cs" />
   </ItemGroup>
 </Project>

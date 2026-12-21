@@ -1,3 +1,13 @@
+# ReadyM 1.3.0 · Seamless Co-op v0.4.0
+
+The [single-process preview](../red-diamond/README.md) uses the SDK’s [dimension API](https://docs.ready.mp/oblivion-mp/docs/Modding/Concepts/dimensions). Each campaign maps to a persistent, seeded, all-area dimension. The server checks the authenticated member, assigned dimension, current area and body scope before applying the room’s saved actor. A distinct visit ticket gates UI polling. A separate creation ticket binds a completed menu to its triggering visit.
+
+The [native save model](https://docs.ready.mp/oblivion-mp/docs/joining-and-saving) is account-wide. Room records supplement the native character save. The server saves a room before allowing departure. Its character codec checks the applied record and rejects unsupported references. A disconnected body can disappear before the last capture, so the coordinator also retains the last valid snapshot. Quest data is partitioned by room and ReadyM account. The installation expects the reviewed thirteen game masters followed by the stage ESP in slot 0D. Another load order is unsupported.
+
+Use the single-process installer for this mode. The earlier design below remains available for independent host processes.
+
+---
+
 # ReadyM 1.3.0 · Story Co-op v0.3.0
 
 For installation and controls, follow the [Story Co-op guide](../red-diamond/README.md). Use a new standalone installation. Keep the campaign servers, dimension experiment and RP host separate.

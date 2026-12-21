@@ -139,6 +139,26 @@ dialog [role=alert] { color:#ffac96; min-height:1.3em }
 #room-name { font-size:clamp(2rem,5vw,4rem); line-height:1.1; overflow-wrap:anywhere; margin:.25em 0 }
 #room-info { line-height:1.5 }
 #room-invite { font-size:.92rem; letter-spacing:.045em; user-select:all }
+#campaign-id { margin:.6rem 0 0 }
+#in-room.transit {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  padding-block:clamp(1rem,5vh,4rem) 9vh;
+  background:radial-gradient(ellipse closest-side at 50% 42%,#a8611f20,transparent);
+}
+.transit .room-heading { width:100% }
+.transit #room-error:empty,.transit .room-actions { display:none }
+.transit #room-info { font:italic clamp(1rem,2.2vh,1.3rem) var(--serif); color:var(--paper) }
+.transit #room-kind { margin:1.5rem auto .8rem; display:flex; align-items:center; justify-content:center; gap:1.25rem }
+.transit #room-kind:before,.transit #room-kind:after {
+  content:""; width:min(11vw,8rem); height:1px; background:linear-gradient(90deg,transparent,#d6a967);
+}
+.transit #room-kind:after { transform:scaleX(-1) }
+#passage { position:relative; width:clamp(100px,min(25vh,36vw),255px); aspect-ratio:1 }
+#passage svg,#passage img { position:absolute; inset:0; margin:auto }
+#passage svg { color:#b5864d; width:100%; animation:revolve 56s linear infinite }
+#passage img { width:38%; filter:drop-shadow(0 0 1.2rem #d2533599); animation:ember 1.9s ease-in-out alternate infinite }
+@keyframes revolve { to { transform:rotate(360deg) } }
+@keyframes ember { from { opacity:.72 } to { opacity:1 } }
 #travel {
   display:grid; grid-template-columns:1fr 1fr;
   margin-top:clamp(1.5rem,5vh,3rem); position:relative;
@@ -207,4 +227,4 @@ dialog [role=alert] { color:#ffac96; min-height:1.3em }
   #connection dt { margin-top:.8rem }
   footer { flex-direction:column; text-align:center }
 }
-@media (prefers-reduced-motion:reduce) { #splash.reveal :is(.seal,.splash-type,#continue) { animation:none!important } }
+@media (prefers-reduced-motion:reduce) { #passage :is(svg,img),#splash.reveal :is(.seal,.splash-type,#continue) { animation:none!important } }

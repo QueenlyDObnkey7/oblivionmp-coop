@@ -68,10 +68,24 @@
       </div>
     </div>
 <section class="library" id="in-room" aria-labelledby="room-name" hidden>
+  <div id="passage" aria-hidden="true" hidden>
+    <svg viewBox="-112 -112 224 224" fill="none" stroke="currentColor">
+      <circle r="101" opacity=".35"/>
+      <circle r="95" pathLength="120" stroke-dasharray=".24 .76" stroke-width="4"/>
+      <circle r="88" opacity=".7"/>
+      <circle r="72" stroke-width="2" pathLength="120" stroke-dasharray="29 1"/>
+      <use href="#ray" transform="scale(.72)"/>
+      <use href="#ray" transform="rotate(90) scale(.72)"/>
+      <use href="#ray" transform="rotate(180) scale(.72)"/>
+      <use href="#ray" transform="rotate(270) scale(.72)"/>
+    </svg>
+    <img src="crest.svg" alt="">
+  </div>
   <div class="room-heading">
     <p class="label" id="room-kind">CAMPAIGN ROOM</p>
     <h2 id="room-name"></h2>
     <p id="room-info" role="status"></p>
+    <p class="room-id" id="campaign-id" hidden></p>
     <p id="room-invite" hidden></p>
   </div>
   <section id="connection" aria-labelledby="connect-title" hidden>

@@ -1,5 +1,9 @@
 # Oblivion CO-OP · Presented by Red Diamond RP
 
+**[Seamless Co-op v0.4.0](red-diamond/README.md)** is the current local preview. Start one ReadyM server, connect once on `127.0.0.1:9072`, then choose a saved room or create a new world. Each room has its own persistent dimension, character records and shared quest stages. Use **Alt+L** to change rooms. The [guide](red-diamond/README.md) covers installation, test coverage and remaining in-game checks.
+
+## Earlier standalone rooms
+
 **[Story Co-op v0.3.0 for ReadyM 1.3.0](red-diamond/README.md)** is a local Windows preview. Start with that guide to install a fresh lobby, create a public or private room, and continue a saved campaign by room ID. Each story room runs its own server process with its own world, players and quest progress.
 
 **Plan on two connections.** Start the lobby on `127.0.0.1:9071`, select your room, then exit the game and restart ReadyM to connect to the address on the room screen. Full multiplayer playthroughs are still unverified. Keep this preview separate from RP, the earlier dimension lobby and live saves.

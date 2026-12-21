@@ -129,6 +129,7 @@ try
     Check(input.Enter==null,"natural film end releases skip");
     menus.End();
     start.End();
+    RoomIntroTests.Run(Check);
     Console.WriteLine($"PASS {count} campaign startup checks");
 }
 finally {Directory.SetCurrentDirectory(original);temp.Delete(recursive:true);}

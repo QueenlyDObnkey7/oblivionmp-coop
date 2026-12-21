@@ -15,6 +15,17 @@ internal interface ICampaignWorld<TPlayer,TDimension>
     void Travel(TPlayer player, TDimension target, CampPoint spot);
 }
 
+internal readonly record struct EntryState(bool Ready, string? Problem = null);
+
+internal interface ISeamless<TPlayer,TDimension>
+{
+    void Begin(TPlayer player, Guid account, Guid room, TDimension dimension);
+    EntryState State(TPlayer player);
+    void Tick(TPlayer player);
+    void Leave(TPlayer player);
+    void Disconnect(TPlayer player);
+}
+
 internal sealed record Campaign(Guid Id, string Name, int Capacity, DateTimeOffset Updated, string Owner)
 {
     public string[] Members { get; init; } = [];
@@ -25,7 +36,8 @@ internal sealed record Request(string? Name, int Capacity, Guid Id, bool Private
     string? Code = null, Guid Ticket = default);
 
 // This coordinator runs on the server thread. Only durable room/account IDs enter storage.
-internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWorld<TPlayer,TDimension> world)
+internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWorld<TPlayer,TDimension> world,
+    ISeamless<TPlayer,TDimension>? single = null)
     where TPlayer : notnull where TDimension : notnull
 {
     private sealed class Session(Guid room, TDimension dimension, Guid account)
@@ -34,7 +46,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
         public TDimension Dimension { get; } = dimension;
         public Guid Account { get; } = account;
         public Guid Ticket { get; } = Guid.NewGuid();
-        public bool Leaving, Returned, JournalUnavailable;
+        public bool Arrived, Leaving, Returned, JournalUnavailable;
         public bool VisitPending = true;
         public string? ReturningTo;
         public bool JoinedAfterTravel;
@@ -73,6 +85,9 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                 throw new InvalidDataException("Invalid or ambiguous campaign catalog. Original file retained.");
         }
         if (File.Exists(Path.Combine(root,"story-hosts"))) hosts = new(root);
+        if (File.Exists(Path.Combine(root,"seamless-worlds")) != (single != null) ||
+            (single != null && hosts != null))
+            throw new InvalidDataException("Ambiguous campaign host settings.");
         enabled = true;
     }
 
@@ -87,8 +102,11 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
         rooms = snapshot;
     }
 
-    public void Disconnect(TPlayer player)
+    public void Disconnect(TPlayer player, Guid? expectedAccount = null)
     {
+        if (expectedAccount.HasValue && active.TryGetValue(player,out var live) &&
+            live.Account != expectedAccount.Value) return;
+        single?.Disconnect(player);
         active.Remove(player);
         departed.Remove(player);
         last.Remove((player,true));
@@ -110,7 +128,11 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
     {
         if (active.Count == 0) return;
         foreach (var (player, s) in active)
+        {
+            if (!s.Leaving && single != null && world.Account(player) == s.Account)
+                single.Tick(player);
             if (s.Leaving || s.VisitPending) Observe(player, s);
+        }
     }
 
     private static bool StorageError(Exception e) =>
@@ -128,6 +150,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
             }
             return;
         }
+        if (single != null && !single.State(player).Ready) return;
         if (!s.VisitPending || world.Area(player, s.Dimension) is not { } area) return;
         if (s.ReturningTo != null)
         {
@@ -148,6 +171,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
         member = room.Includes(account), inviteOnly = room.InviteCode is not null,
         inviteCode = room.Owner == account ? room.InviteCode : null,
         active = Occupancy(room),
+        seamless = single != null, arrived = session?.Arrived ?? false,
         ticket = session?.Ticket, leaving = session?.Leaving ?? false
     };
 
@@ -173,8 +197,14 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
         Observe(player, s);
         if (s.Leaving) return Ok(new { ready = false, leaving = true, left = !active.ContainsKey(player) });
         if (s.ReturningTo != null) return Ok(new { ready = false, returning = true });
+        if (single != null)
+        {
+            var state = single.State(player);
+            if (!state.Ready) return Ok(new { ready = false, problem = state.Problem });
+        }
         if (!world.Present(player, s.Dimension)) return Ok(new { ready = false, leaving = false });
 
+        s.Arrived = true;
         string? camp = null;
         bool campUnavailable = false;
         try
@@ -187,7 +217,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
         try { recent = journal.Recent(s.Room); }
         catch (Exception e) when (StorageError(e)) { s.JournalUnavailable = true; }
         int present = active.Count(kv => kv.Value.Room == s.Room && !kv.Value.Leaving &&
-            world.Account(kv.Key) == kv.Value.Account && world.Present(kv.Key, s.Dimension));
+            (single == null || single.State(kv.Key).Ready) && world.Account(kv.Key) == kv.Value.Account && world.Present(kv.Key, s.Dimension));
         return Ok(new {
             ready = true, leaving = false, present, recent, s.JournalUnavailable,
             camp, campUnavailable, canReturn = camp != null && !s.Returned
@@ -220,6 +250,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                 return Ok(new {
                     rooms = rooms.Where(r => r.InviteCode is null || r.Includes(account))
                         .OrderByDescending(r => r.Updated).Select(r => Card(r,account)).ToArray(),
+                    seamless = single != null,
                     current = session == null ? null : Card(rooms.Single(r => r.Id == session.Room), account, session)
                 });
             }
@@ -237,12 +268,14 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                     if (!session.Leaving)
                     {
                         if (!world.Present(player, session.Dimension)) return Error("Wait for the campaign to load before leaving.");
+                        single?.Leave(player);
                         session.Leaving = true;
                         try { world.Move(player, world.Main); }
                         catch { session.Leaving = false; throw; }
                     }
                     return Status(player, session);
                 }
+                if (single?.State(player).Ready == false) return Error("Wait until your character is ready.");
                 if (session.Leaving || !world.Present(player, session.Dimension) ||
                     world.Standing(player, session.Dimension) is not { } point)
                     return Error("Wait until you are in the campaign, alive and out of combat.");
@@ -314,8 +347,12 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                 return Error("The campaign could not obtain a separate world.");
             departed.Remove(player);
             active[player] = new(room.Id, dimension, accountId);
-            try { world.Move(player, dimension); }
-            catch { active.Remove(player); throw; }
+            try
+            {
+                single?.Begin(player, accountId, room.Id, dimension);
+                world.Move(player, dimension);
+            }
+            catch { single?.Disconnect(player); active.Remove(player); throw; }
             return Ok(Card(room, account, active[player]));
         }
         catch (JsonException) { return Error("Invalid campaign request."); }

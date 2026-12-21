@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using OblivionMP.SDK;
 using OblivionMpCSharpMod.Input;
@@ -23,7 +24,7 @@ public sealed partial class Lobby(CefHost cef, IPlayers players, IInput input, L
     private IDisposable? toggleBinding;
     private ViewportHandle? viewport;
     private BrowserHandle? page;
-    private bool launched, pageReady, pageNeedsFocus, closeRequested;
+    private bool seamless, launched, pageReady, pageNeedsFocus, closeRequested;
     private long firstInputReadyAt, nextCursorRefresh, ignoreCursorUntil;
     private int? travelRequest;
 
@@ -39,7 +40,7 @@ public sealed partial class Lobby(CefHost cef, IPlayers players, IInput input, L
         if (viewport is { } view)
         {
             if (closeRequested || (cef.IsVisible(view) &&
-                (players.LocalMainCharacter is null || ui.IsCharacterCreatorOpen())))
+                ((players.LocalMainCharacter is null && !(seamless && Environment.TickCount64 < ignoreCursorUntil)) || ui.IsCharacterCreatorOpen())))
             {
                 Hide(view);
             }
@@ -51,6 +52,11 @@ public sealed partial class Lobby(CefHost cef, IPlayers players, IInput input, L
             {
                 if (!cef.IsVisible(view) || cef.InputModeOf(view) != CefInputMode.Exclusive)
                 {
+                    if (seamless && cef.IsVisible(view) && Environment.TickCount64 < ignoreCursorUntil)
+                    {
+                        pageNeedsFocus = true;
+                        return;
+                    }
                     Hide(view);
                     return;
                 }
@@ -92,7 +98,7 @@ public sealed partial class Lobby(CefHost cef, IPlayers players, IInput input, L
         }
         toggleBinding?.Dispose();
         toggleBinding = null;
-        pageReady = launched = false;
+        pageReady = launched = seamless = false;
         firstInputReadyAt = 0;
         cef.Unregister("reddiamond-coop");
     }
@@ -200,10 +206,20 @@ public sealed partial class Lobby(CefHost cef, IPlayers players, IInput input, L
 
     private void Reply(int requestId, bool ok, string payload)
     {
+        if (ok && !seamless && payload.Contains("\"seamless\"", StringComparison.Ordinal))
+        {
+            try
+            {
+                using var result = JsonDocument.Parse(payload);
+                seamless = result.RootElement.ValueKind == JsonValueKind.Object &&
+                    result.RootElement.TryGetProperty("seamless", out var enabled) && enabled.ValueKind == JsonValueKind.True;
+            }
+            catch (JsonException) { }
+        }
         if (travelRequest == requestId)
         {
             travelRequest = null;
-            ignoreCursorUntil = ok ? Environment.TickCount64 + 35000 : 0;
+            ignoreCursorUntil = ok ? Environment.TickCount64 + (seamless ? 90000 : 35000) : 0;
         }
         if (page is { } browser) SendCampaignReply(browser, requestId, ok, payload);
     }

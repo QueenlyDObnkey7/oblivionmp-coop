@@ -81,7 +81,36 @@ try {
       sendCampaignEntered(){state.closing++;},sendCampaignDismiss(){state.dismissed=true;},
       sendCampaignRequest(id,action,payload){
         let data;
-        if(action==='rooms') data={rooms:[room],current:state.current};
+        if(state.seamless) {
+          const company={...room,seamless:true,inviteOnly:true,inviteCode:'A'.repeat(24)};
+          const second={...room,seamless:true,id:'bb109835-df96-423a-9fb4-0d458dbe7152',name:'Dawn at Anvil',ticket:'two'};
+          const request=JSON.parse(payload);
+          if(action==='rooms') data={rooms:[company,second],current:state.current};
+          else if(action==='create' || action==='resume'){
+            if(state.current) throw new Error('Joined two worlds at once');
+            const target=action==='create' || request.id===company.id?company:second;
+            data=state.current={...target,arrived:false};
+          } else {
+            if(!state.current || state.current.ticket!==request.ticket) throw new Error('Stale request');
+            if(action==='leave'){
+              data={left:true};
+              state.current=null;
+            } else if(action==='arrival') {
+              state.arrivals++;
+              const ready={ready:true,present:1,recent:['Imperial Prison'],canReturn:true,camp:'Anvil'};
+              if(state.hold) {
+                state.release=()=>state.reply(id,true,JSON.stringify(ready));
+                state.hold=false;
+                return;
+              }
+              if(state.problem) data={ready:false,problem:'Your character could not be restored.'};
+              else if(!state.ready) data={ready:false,loading:'Preparing your character…'};
+              else { data=ready; state.current.arrived=true; }
+            } else if(action==='return') {state.returned=true; data={travelling:true};}
+            else throw new Error('Unexpected seamless operation '+action);
+          }
+        }
+        else if(action==='rooms') data={rooms:[room],current:state.current};
         else if(state.external) {
           if(action==='resume') data={...room,preparing:true};
           else if(action==='host'){
@@ -147,6 +176,67 @@ try {
   assert.equal(await page.evaluate(()=>testGame.calls),2);
   assert.equal(await page.isVisible('#connection'),false);
   console.log('PASS dedicated room: ID polling, failed host, retry, hidden password, no stale poll or dimension leave.');
+  await page.reload();
+  await page.evaluate(()=>Object.assign(testGame,{seamless:true,arrivals:0}));
+  await click('continue');
+  await page.locator('#rooms button').first().waitFor();
+  await click('new');
+  await page.fill('#name','The Kvatch Company');
+  await page.selectOption('#privacy','private');
+  await page.click('#new-room button:not([type=button])');
+  await shown('passage');
+  await page.getByText('Preparing your character…').waitFor();
+  assert.equal(await page.isVisible('#room-invite'),false);
+  assert.equal(await page.isVisible('#play'),false);
+  assert.equal(await page.isVisible('#connection'),false);
+  await capture('seamless-loading');
+  // Lose focus during an outstanding arrival request. Its late success must not close the new view.
+  await page.evaluate(()=>testGame.hold=true);
+  await page.waitForFunction(()=>!!testGame.release);
+  const before=await page.evaluate(()=>{testGame.focus(true);testGame.release();return testGame.arrivals;});
+  await page.waitForFunction(n=>testGame.arrivals>n,before);
+  assert.equal(await page.evaluate(()=>testGame.closing),0);
+  await page.evaluate(()=>testGame.ready=true);
+  await page.waitForFunction(()=>testGame.closing===1);
+  await page.evaluate(()=>testGame.focus(true));
+  await shown('return');
+  assert.match(await page.innerText('#campaign-id'),/cc109835-df96-423a-9fb4-0d458dbe7152/);
+  assert.match(await page.innerText('#room-invite'),/A{24}/);
+  assert.equal(await page.isVisible('#passage'),false);
+  await click('return');
+  await page.waitForFunction(()=>testGame.returned && testGame.closing===2);
+  await page.evaluate(()=>testGame.focus(true));
+  await shown('leave');
+  await click('leave');
+  await page.locator('#rooms button').nth(1).waitFor();
+  await page.evaluate(()=>testGame.problem=true);
+  await page.locator('#rooms button').nth(1).click();
+  await shown('retry');
+  await shown('leave');
+  assert.match(await page.innerText('#room-error'),/could not be restored/);
+  assert.equal(await page.evaluate(()=>testGame.closing),2);
+  await page.evaluate(()=>testGame.problem=false);
+  await click('retry');
+  await page.waitForFunction(()=>testGame.closing===3);
+  await page.evaluate(()=>testGame.focus(true));
+  await shown('mark');
+  assert.equal(await page.innerText('#room-name'),'Dawn at Anvil');
+  assert.equal(await page.isVisible('#room-invite'),false);
+  assert.equal(await page.isVisible('#connection'),false);
+  assert.match(await page.innerText('#campaign-id'),/bb109835-df96-423a-9fb4-0d458dbe7152/);
+  await page.setViewportSize({width:375,height:812});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  // Reloading an existing world page on Alt+L should keep its camp controls available.
+  await page.reload();
+  await page.evaluate(()=>Object.assign(testGame,{seamless:true,arrivals:0,ready:true,
+    current:{id:'saved',ticket:'saved',arrived:true,seamless:true,name:'Saved campaign',capacity:3}}));
+  await click('continue');
+  await shown('mark');
+  assert.equal(await page.evaluate(()=>testGame.closing),0);
+  await page.evaluate(()=>{testGame.current.arrived=false;testGame.focus(true);});
+  await page.waitForFunction(()=>testGame.closing===1);
+  assert.equal(await page.evaluate(()=>testGame.arrivals),2);
+  console.log('PASS seamless rooms: auto-enter, late reply, refocus, private codes, camp, switch, retry, existing world.');
   assert.deepEqual(errors,[]);
   console.log('PASS mock CEF: loading gate, confirmed close, Alt+L re-focus, delayed leave, Esc and reopen.');
 } finally {

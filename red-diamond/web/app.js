@@ -28,6 +28,7 @@ async function api(route, body) {
 async function refresh() {
   const {rooms,current} = await api('rooms');
   if(current) return enter(current, false);
+  enteringTicket=null;
   clearConnection();
   selected=null;
   showRoom(false);
@@ -53,25 +54,49 @@ async function refresh() {
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let poll=0, refocus=false, hasCamp=false;
+// A fresh focus event may replace an outstanding poll during the native load.
+// Only the first successful arrival for each visit should close the overlay.
+let enteringTicket=null;
+function passage(waiting) {
+  const active=!!(waiting && selected?.seamless);
+  el('passage').hidden=!active;
+  el('in-room').classList.toggle('transit',active);
+  el('campaign-id').hidden=active || !selected?.seamless;
+  el('room-invite').hidden=active || !selected?.inviteCode;
+}
+function travelError(message) {
+  passage(false);
+  el('room-info').textContent='Travel could not be confirmed.';
+  el('room-error').textContent=message;
+  el('retry').hidden=false;
+  el('retry').textContent='Check again';
+  if(selected?.seamless && !selected.leaving) el('leave').hidden=false;
+  focusLobby();
+}
 function showRoom(open) {
   el('directory').hidden=open;
   el('in-room').hidden=!open;
 }
 function loading(message) {
+  passage(true);
   el('room-info').textContent=message;
   for(const id of ['travel','play','leave','retry']) el(id).hidden=true;
 }
 function enter(room, first=true) {
   clearConnection();
   selected=room;
+  if(!room.seamless || room.leaving) enteringTicket=null;
+  else if(first || room.arrived===false) enteringTicket=room.ticket;
+  else if(enteringTicket!==room.ticket) enteringTicket=null;
   el('room-name').textContent=room.name;
+  el('campaign-id').textContent=room.seamless?'Room ID  '+room.id:'';
   el('room-kind').textContent=room.inviteOnly?'Private campaign':'Open campaign';
   el('room-invite').hidden=!room.inviteCode;
   el('room-invite').textContent=room.inviteCode?'Invite code  ·  '+room.inviteCode:'';
   el('room-error').textContent='';
   showRoom(true);
-  loading(room.leaving?'Returning to the lobby…':'Waiting for your character to arrive…');
-  if(room.preparing || room.connection) {
+  loading(room.leaving?'Returning to the lobby…':room.seamless?'Entering Cyrodiil…':'Waiting for your character to arrive…');
+  if(!room.seamless && (room.preparing || room.connection)) {
     void checkHost(room);
     return;
   }
@@ -138,6 +163,7 @@ async function checkHost(room){
   }
 }
 function details(data) {
+  passage(false);
   el('room-info').textContent=game
     ? data.present+' of '+selected.capacity+' players here  ·  Alt+L opens this page in game'
     : 'Browser preview  ·  Sample route and campsite only';
@@ -161,6 +187,7 @@ function details(data) {
 }
 async function back() {
   ++poll;
+  enteringTicket=null;
   clearConnection();
   selected=null;
   showRoom(false);
@@ -175,39 +202,50 @@ async function back() {
 async function awaitArrival(room, first) {
   const token=++poll;
   let failures=0;
-  for(let i=0;i<75;i++) {
-    await wait(i ? 1100 : game ? 220 : 20);
+  let failure='';
+  for(let i=0;i<90;i++) {
+    // Keep server read throttling intact but make the common short load responsive.
+    await wait(i ? room.seamless && i<12 ? 300 : 1100 : game ? 220 : 20);
     if(token!==poll || selected!==room) return;
     if(busy) continue;
     let data;
     try {
       data=await api('arrival',{ticket:room.ticket});
       failures=0;
-    } catch {
+      failure='';
+    } catch(e) {
+      if(token!==poll || selected!==room) return;
+      failure=e.message;
       if(++failures<3) continue;
       break;
     }
     if(token!==poll || selected!==room) return;
     if(data.left) { await run(back); return; }
-    if(data.ready) {
+    if(room.seamless && data.problem) return travelError(data.problem);
+    if(data.ready && !data.leaving && !data.returning && !room.leaving) {
+      if(game && room.seamless && room.ticket && enteringTicket===room.ticket) {
+        enteringTicket=null;
+        game.sendCampaignEntered();
+        return;
+      }
       details(data);
-      if(game && first && !data.canReturn) game.sendCampaignEntered();
+      if(game && first && !room.seamless && !data.canReturn) game.sendCampaignEntered();
       else focusLobby();
       return;
     }
     if(data.returning) loading('Travelling to camp…');
     else if(data.leaving) loading('Returning to the lobby…');
+    else if(room.seamless && data.loading) loading(data.loading);
   }
   if(token!==poll || selected!==room) return;
-  el('room-info').textContent='Travel could not be confirmed. Check again, or reconnect if the world is stuck loading.';
-  el('retry').hidden=false;
-  el('retry').focus();
+  travelError(failure || 'Check again in a moment.');
 }
 async function run(fn, error=el('status')) {
   if(busy) return;
   busy=true; error.textContent='';
   try { await fn(); }
   catch(e) {
+    if(selected?.seamless && !el('passage').hidden) return travelError(e.message);
     (selected?el('room-error'):error).textContent=e.message;
     if(selected) el('retry').hidden=false;
   } finally {
@@ -218,8 +256,8 @@ async function run(fn, error=el('status')) {
 function sync() {
   ++poll;
   if(busy) { refocus=true; return; }
-  if(selected?.connection) { maskPassword(); return; }
-  if(selected?.preparing) { void checkHost(selected); return; }
+  if(!selected?.seamless && selected?.connection) { maskPassword(); return; }
+  if(!selected?.seamless && selected?.preparing) { void checkHost(selected); return; }
   if(selected) loading('Checking campaign…');
   run(refresh,selected?el('room-error'):el('status'));
 }
@@ -241,7 +279,7 @@ el('new-room').onsubmit=e=>{e.preventDefault();run(async()=>{
   el('create').close(); e.target.reset(); enter(room);
 },el('create-error'));};
 el('leave').onclick=()=>run(async()=>{
-  if(selected.preparing || selected.connection) return back();
+  if(!selected.seamless && (selected.preparing || selected.connection)) return back();
   const data=await api('leave',{ticket:selected.ticket});
   if(data.left) await back();
   else enter({...selected,leaving:true},false);

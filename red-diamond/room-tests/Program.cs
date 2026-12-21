@@ -418,6 +418,152 @@ Run("incomplete replies, failed launches and old online counts never report a li
     t.Reject(Host, "host", new { id });
 });
 
+Run("seamless worlds require their adapter and never mix host modes", t =>
+{
+    void InvalidSetup()
+    {
+        try { t.Restart(); }
+        catch (InvalidDataException) { return; }
+        throw new InvalidOperationException("Ambiguous world host enabled");
+    }
+    t.Adapter = new TestSeamless();
+    InvalidSetup();
+    t.Adapter = null;
+    t.MarkMode("seamless-worlds");
+    InvalidSetup();
+    t.Adapter = new TestSeamless();
+    t.MarkMode("story-hosts");
+    InvalidSetup();
+    Check(t.World.Moves == 0 && !t.RequestedHost, "Bad configuration dispatched a transfer");
+});
+
+Run("seamless arrival requires both the correct body and the room character", t =>
+{
+    var adapter = t.EnableSeamless();
+    var room = t.Call(Host, "create", t.NewRoom);
+    var id = room.GetProperty("id").GetGuid();
+    var ticket = room.GetProperty("ticket").GetGuid();
+    var dimension = t.World.Target[Host];
+    Check(room.GetProperty("seamless").GetBoolean() && !room.GetProperty("arrived").GetBoolean() &&
+        !room.TryGetProperty("connection", out _) && !room.TryGetProperty("password", out _),
+        "Seamless card leaked an external handoff or reported early arrival");
+    Check(dimension != t.World.Main && adapter.Begun.Single() == (Host, t.World.Accounts[Host], id, dimension),
+        "Wrong character or world selected");
+    JsonElement Status() => t.Call(Host, "arrival", new { ticket });
+    bool Arrived() => t.Call(Host, "rooms").GetProperty("current").GetProperty("arrived").GetBoolean();
+
+    adapter.States[Host] = new(true);
+    foreach (var actual in new int?[] { t.World.Main, null, 999 })
+    {
+        t.World.Actual[Host] = actual;
+        t.Engine.Joined(Host);
+        Check(!Status().GetProperty("ready").GetBoolean() && !Arrived(), "Wrong body accepted");
+    }
+    t.World.Actual[Host] = dimension;
+    t.World.Areas[Host] = "L_AnvilWorld";
+    adapter.States[Host] = new(false);
+    t.Engine.Joined(Host);
+    t.Engine.Tick();
+    Check(adapter.Ticks == 1 && !Status().GetProperty("ready").GetBoolean() && !Arrived(),
+        "Pending character admitted or tick lost");
+    t.Reject(Host, "mark", new { ticket });
+    t.Reject(Host, "return", new { ticket });
+    adapter.States[Host] = new(false, "Restore refused");
+    var rejected = Status();
+    Check(!rejected.GetProperty("ready").GetBoolean() && rejected.GetProperty("problem").GetString() == "Restore refused"
+        && !Arrived(), "Restore rejection confused with success or pending");
+    t.World.Areas[Host] = "L_Tamriel";
+    adapter.States[Host] = new(true);
+    var arrived = Status();
+    Check(arrived.GetProperty("ready").GetBoolean() && Arrived() &&
+        !arrived.GetProperty("recent").EnumerateArray().Any(x => x.GetString() == "Anvil"),
+        "Accepted a visit before both gates passed");
+    Check(t.World.Moves == 1 && adapter.Begun.Count == 1 && !t.RequestedHost, "Polling relaunched a world");
+    t.Engine.Disconnect(Host);
+    Check(adapter.Disconnected.SequenceEqual([Host]) &&
+        t.Call(Host, "rooms").GetProperty("current").ValueKind == JsonValueKind.Null, "Stale adapter session");
+});
+
+Run("seamless private seats survive failed saves and pending lobby loads", t =>
+{
+    var adapter = t.EnableSeamless();
+    var room = t.Call(Host, "create", new { name = "Private", capacity = 2, @private = true });
+    var id = room.GetProperty("id").GetGuid();
+    var code = room.GetProperty("inviteCode").GetString();
+    var ticket = room.GetProperty("ticket").GetGuid();
+    Check(t.Call(Guest, "rooms").GetProperty("rooms").GetArrayLength() == 0, "Private world leaked");
+    t.Reject(Guest, "resume", new { id });
+    t.Reject(Guest, "invite", new { code = "bad" });
+    var invited = t.Call(Guest, "invite", new { code });
+    Check(t.World.Target[Host] == t.World.Target[Guest] && invited.GetProperty("inviteCode").ValueKind == JsonValueKind.Null,
+        "Guest sent to another world or given the owner's code");
+    t.Reject(Visitor, "invite", new { code });
+    adapter.States[Host] = new(true);
+    t.Arrive(Host, ticket);
+    adapter.FailLeave = true;
+    t.Reject(Host, "leave", new { ticket });
+    var current = t.Call(Host, "rooms").GetProperty("current");
+    Check(!current.GetProperty("leaving").GetBoolean() && current.GetProperty("active").GetInt32() == 2 &&
+        t.World.Moves == 2, "Failed save began a transfer or freed the seat");
+    t.Reject(Visitor, "invite", new { code });
+    adapter.FailLeave = false;
+    t.Call(Host, "leave", new { ticket });
+    t.World.Actual[Host] = null;
+    t.Engine.Tick();
+    t.Reject(Visitor, "invite", new { code });
+    t.World.InLobby(Host);
+    t.Engine.Tick();
+    Check(t.Call(Host, "arrival", new { ticket }).GetProperty("left").GetBoolean(), "Did not complete lobby transfer");
+    Check(t.Call(Visitor, "rooms").GetProperty("rooms").GetArrayLength() == 0, "Full room granted membership");
+    t.Call(Visitor, "invite", new { code });
+    Check(adapter.Begun.Count == 3 && !t.RequestedHost, "Invalid invitation dispatched travel");
+});
+
+Run("seamless switch uses a new visit and preserves two simultaneous worlds", t =>
+{
+    var adapter = t.EnableSeamless();
+    var a = t.Call(Host, "create", t.NewRoom);
+    var b = t.Call(Guest, "create", t.NewRoom);
+    var aId = a.GetProperty("id").GetGuid();
+    var bId = b.GetProperty("id").GetGuid();
+    var aTicket = a.GetProperty("ticket").GetGuid();
+    var bTicket = b.GetProperty("ticket").GetGuid();
+    int first = t.World.Target[Host], second = t.World.Target[Guest];
+    Check(aId != bId && first != second && first != t.World.Main && second != t.World.Main, "Room dimension reused");
+    adapter.States[Host] = adapter.States[Guest] = new(true);
+    t.World.Areas[Host] = "L_AnvilWorld";
+    t.Arrive(Host, aTicket);
+    t.Call(Host, "mark", new { ticket = aTicket });
+    var own = t.Arrive(Guest, bTicket);
+    Check(own.GetProperty("present").GetInt32() == 1, "Another world contributed to party count");
+    t.Reject(Host, "resume", new { id = bId });
+    t.Call(Host, "leave", new { ticket = aTicket });
+    t.World.InLobby(Host);
+    t.Engine.Tick();
+    var changed = t.Call(Host, "resume", new { id = bId });
+    var changedTicket = changed.GetProperty("ticket").GetGuid();
+    Check(changedTicket != aTicket && changedTicket != bTicket && t.World.Target[Host] == second &&
+        adapter.Begun.Last() == (Host, t.World.Accounts[Host], bId, second), "Incorrect account, ticket or destination");
+    t.Reject(Host, "arrival", new { ticket = aTicket });
+    t.Reject(Host, "leave", new { ticket = aTicket });
+    adapter.States[Host] = new(true);
+    var together = t.Arrive(Host, changedTicket);
+    Check(together.GetProperty("present").GetInt32() == 2 && together.GetProperty("camp").ValueKind == JsonValueKind.Null &&
+        !together.GetProperty("recent").EnumerateArray().Any(x => x.GetString() == "Anvil"),
+        "Party count, camp or travel history crossed worlds");
+    t.Call(Host, "leave", new { ticket = changedTicket });
+    t.World.InLobby(Host);
+    t.Engine.Tick();
+    var resumed = t.Call(Host, "resume", new { id = aId }).GetProperty("ticket").GetGuid();
+    adapter.States[Host] = new(true);
+    Check(resumed != aTicket && t.World.Target[Host] == first && t.Arrive(Host, resumed).GetProperty("canReturn").GetBoolean(),
+        "Returning to A failed to restore its own camp");
+    Check(t.Call(Guest, "arrival", new { ticket = bTicket }).GetProperty("present").GetInt32() == 1,
+        "Player switching worlds disrupted the original occupant");
+    t.Reject(Visitor, "host", new { id = aId });
+    Check(adapter.Begun.Count == 4 && !t.RequestedHost, "External host request during in-process travel");
+});
+
 static void Pending(JsonElement card)
 {
     Check(card.GetProperty("preparing").GetBoolean(), "Host should still be preparing");
@@ -442,6 +588,38 @@ static void Run(string name, Action<Fixture> test, bool enabled = true)
 static void Check(bool condition, string message)
 {
     if (!condition) throw new InvalidOperationException(message);
+}
+
+sealed class TestSeamless : ISeamless<int, int>
+{
+    public readonly List<(int Player, Guid Account, Guid Room, int Dimension)> Begun = [];
+    public readonly List<int> Disconnected = [];
+    public readonly Dictionary<int, EntryState> States = [];
+    public bool FailLeave;
+    public int Ticks;
+
+    public void Begin(int player, Guid account, Guid room, int dimension)
+    {
+        Begun.Add((player, account, room, dimension));
+        States.Add(player, new(false));
+    }
+
+    public EntryState State(int player) => States[player];
+    public void Tick(int player)
+    {
+        _ = States[player];
+        Ticks++;
+    }
+    public void Leave(int player)
+    {
+        if (FailLeave) throw new IOException("Fixture save unavailable");
+        States.Remove(player);
+    }
+    public void Disconnect(int player)
+    {
+        Disconnected.Add(player);
+        States.Remove(player);
+    }
 }
 
 sealed class Fixture : IDisposable
@@ -471,6 +649,17 @@ sealed class Fixture : IDisposable
         var routes = dir.CreateSubdirectory("travel");
         File.WriteAllText(Path.Combine(camps.FullName, $"{account:N}.json"), "{");
         File.WriteAllText(Path.Combine(routes.FullName, $"{room:N}.json"), "{");
+    }
+
+    public TestSeamless? Adapter;
+    public bool RequestedHost => Directory.Exists(Path.Combine(dir.FullName, "requests"));
+    public void MarkMode(string marker) => File.WriteAllText(Path.Combine(dir.FullName, marker), "");
+    public TestSeamless EnableSeamless()
+    {
+        MarkMode("seamless-worlds");
+        Adapter = new();
+        Restart();
+        return Adapter;
     }
 
     public const string Address = "127.0.0.1:19100";
@@ -516,7 +705,7 @@ sealed class Fixture : IDisposable
 
     public void Restart()
     {
-        Engine = new(dir.FullName, World);
+        Engine = new(dir.FullName, World, Adapter);
         Engine.Load();
     }
 

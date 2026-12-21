@@ -1,8 +1,8 @@
 {
   "uniqueId": "RedDiamond.Coop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "name": "Red Diamond Presents: OBMP Co-op",
   "author": "Red Diamond",
-  "description": "Red Diamond RP campaign lobby for private and public story worlds.",
+  "description": "Red Diamond RP co-op lobby and persistent campaign worlds. Quest Sync by Nicolas (Dashrendar2507).",
   "dependencies": [{"uniqueId": "OblivionMP.SDK", "minimumVersion": "1.3.0"}]
 }

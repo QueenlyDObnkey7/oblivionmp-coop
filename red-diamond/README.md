@@ -1,5 +1,39 @@
 # Oblivion CO-OP · Presented by Red Diamond RP
 
+**Seamless Co-op v0.4.0** runs the lobby and campaign worlds in one ReadyM 1.3.0 process. Connect once, create or select a room, and the game loads its persistent dimension. Use **Alt+L** to return to the room controls. This is a local Windows test build.
+
+## Install and play
+
+Use PowerShell 7.2+, .NET 10, Node.js 20+, the ReadyM 1.3.0 Windows server archive and a local SDK feed. Run the following command from `red-diamond` with your own paths. Pick a fresh destination. Keep 0.3.0, RP and any existing saves separate.
+
+```powershell
+pwsh -File .\story\Install-Seamless.ps1 -StockArchive "C:\ReadyM\oblivion-server-win64-1.3.0.zip" -SdkFeed "C:\ReadyM\sdk-packages" -Destination "C:\Games\Red Diamond Seamless Co-op"
+```
+
+1. Run **Start Seamless Co-op.cmd** and keep it open. In ReadyM use **Direct Connect** to `127.0.0.1:9072` with `Server.Password` from the new folder’s `config.json`.
+2. Select **Continue** on the title screen. Create a public or private room for two to four players, join a public room, or select a saved room. A private guest needs the owner's invitation the first time. An existing member can enter the room ID.
+3. The lobby closes automatically after the destination body and quest plug-in are ready. Stay in the game during the world load. A new party starts in the Imperial Prison. The film uses the installed game assets. Enter skips it after one second of playback. A late entrant may begin at the sewer checkpoint.
+4. **Alt+L** shows the room ID, invite code for its owner, camp and journal. To change worlds, choose **Back to lobby** when out of combat, then select the other room. If saving fails, keep the game open and check the server log before trying again.
+5. To stop hosting, leave the room first, press **Ctrl+C** in the server window and wait for the save to finish. Back up `saves` and `data` together. The installation is unlisted and password protected. Public means visible within the lobby. Keep port forwarding disabled for this test.
+
+### What belongs to a room
+
+- Each stable room ID maps to one [persistent ReadyM dimension](https://docs.ready.mp/oblivion-mp/docs/Modding/Concepts/dimensions) covering all areas. ReadyM writes it under `saves/dimensions/rd-coop-<id>`. The main dimension is the lobby.
+- ReadyM [keeps one native character per account](https://docs.ready.mp/oblivion-mp/docs/joining-and-saving). This build stores additional character records by room and account in `data/red-diamond-coop/room-characters`. It restores identity, appearance, equipment, inventory and progression through the SDK after the server confirms the destination body. It keeps a separate starting character for new worlds.
+- The quest ESP supplies stage markers. `room-quests` holds personal and shared progress per room. The admission sequence waits for the local prison state and keeps past stage rewards suppressed during replay. The shared dialogue extension and the older server-wide party services are excluded.
+- Use disposable characters. The full client journey still needs in-game testing. In particular, check the cinematic, creator, prison ambush, item and appearance restoration, late quest items and two-player quest sync. Dynamic items with no stable form ID can block saving. Custom spells, custom classes, perks and complete native script state have no verified round trip. A crash can lose recent changes since the last save.
+- No automatic conversion from 0.3.0. Use the older installation to play those worlds. Never combine the two server folders or load the standalone quest mod on this host.
+
+### Verification
+
+The Windows packaging script runs the linked tests for the room list, room changes, character snapshots, quest stages and intro callbacks. The headless browser test is `node test-lobby.mjs` with Playwright and Edge available. The separate Lua test exercises the movie handoff. These tests use simulated clients.
+
+For an in-game check, create a private A and public B with the same account. Give the two characters visibly different appearances and equipment. Move a loose object in A, loot a chest and advance a quest. In B confirm the object, chest, inventory and quest progress are independent. Return to A, then repeat after host restart. Have a second account join A while B is occupied and check both players’ journals. Verify the second account cannot join A by ID before invitation.
+
+---
+
+## Earlier two-connection preview
+
 **Story Co-op v0.3.0 · ReadyM 1.3.0 · local Windows preview**
 
 Each campaign has a separate ReadyM process and directory for its world, characters and shared quests. You choose the room in the lobby, then connect to its server through ReadyM. **The switch requires exiting the game and restarting ReadyM.** Keep the host console running throughout.

@@ -13,6 +13,12 @@ try {
         dotnet run --project $test -c Release
         if ($LASTEXITCODE) { throw "$test failed" }
     }
+    foreach ($test in 'intro-tests','quest-tests','room-quest-tests','travel-tests','character-tests') {
+        dotnet restore $test @feed --nologo
+        if ($LASTEXITCODE) { throw "$test dependencies failed" }
+        dotnet run --project $test -c Release --no-restore
+        if ($LASTEXITCODE) { throw "$test failed" }
+    }
     node --check web/app.js
     if ($LASTEXITCODE) { throw 'Invalid lobby script' }
     node test-preview.mjs
