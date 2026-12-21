@@ -27,9 +27,10 @@ namespace CoopQuestSync.Server;
 ///      inventory the server sees before that is the real one. The plugin answers with CQSAck.
 ///   2. Restoring: the plugin replays the player's own stages while holding CQSBusy. When CQSBusy goes away,
 ///      the server puts the inventory back the way it was just before, which undoes rewards and quest-item
-///      removals that the replay did a second time.
+///      removals that the replay did a second time. Native campaign hosts disable those effect switches
+///      before the handshake instead and leave unrelated inventory changes intact.
 ///   3. Ready: the server pushes the shared stages the player lacks (with auto sync on). Rewards from these are kept,
-///      because the player is getting those stages for the first time.
+///      in the original mode. Native campaign hosts suppress rewards during catch-up.
 ///
 /// The plugin wraps each player effect of a stage script (teleport, combat, items, status, ranks, cut scene) in a
 /// switch: the effect runs when the player reached the stage in their own game, or when the server holds that
@@ -41,7 +42,7 @@ namespace CoopQuestSync.Server;
 /// </summary>
 [Service]
 public sealed partial class QuestTokenSync(IEntities entities, IServerEvents events, Inventories inventories,
-    IChat chat, QuestSyncConfig config, GameData data, ILogger logger)
+    IChat chat, QuestSyncConfig config, GameData data, ILogger logger, StoryAdmission admission)
 {
     private const float BumpEverySeconds = 3f;
     private const int MaxBumps = 10;
@@ -130,6 +131,8 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
     private float _elapsed;
     private float _clock;
     private bool _dirty;
+    private bool _stateLoaded;
+    internal bool TryAccount(PlayerId id, out string account) => _accounts.TryGetValue(id, out account!);
 
     public enum Phase { NoPlugin, Handshake, Restoring, Ready }
 
@@ -155,6 +158,8 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
 
         /// <summary>Catching up on the party's stages after joining: the "join" switches apply.</summary>
         public bool CatchingUp;
+        public bool NativeLive;
+        public bool HandshakeWarned;
         public bool CatchUpSawBusy;
         public float CatchUpStartedAt;
         /// <summary>Shared stages arrived while the player could not take them (in a conversation).</summary>
@@ -208,21 +213,37 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
         return string.IsNullOrEmpty(name) ? id.ToString() : name;
     }
 
-    public PlayerView View(PlayerId id)
+    // Calls from game entities, area events or late client RPCs must not create
+    // native sessions for a player the room refused.
+    public PlayerView? View(PlayerId id)
     {
-        if (!_players.TryGetValue(id, out var view))
-            _players[id] = view = new PlayerView();
-        return view;
+        if (_players.TryGetValue(id, out var view)) return view;
+        if (config.NativeCampaign) return null;
+        return _players[id] = new PlayerView();
     }
 
     private void Start()
     {
         AutoSync = config.AutoSync;
         LoadState();
+        _stateLoaded = true;
+        if (config.NativeCampaign)
+        {
+            NativeQuestPolicy.Configure(Settings);
+            logger.LogInformation("[QuestSync] Native campaign mode. Prison start and protected quest catch-up enabled.");
+        }
         // Before the server loads its modloader, which happens once every mod has started.
         StartSave.Apply(Settings.PrisonStartSave, logger);
-        events.OnPlayerConnected += OnPlayerConnected;
-        events.OnPlayerDisconnected += OnPlayerDisconnected;
+        if (config.NativeCampaign)
+        {
+            admission.Admitted += OnPlayerConnected;
+            admission.Departed += OnPlayerDisconnected;
+        }
+        else
+        {
+            events.OnPlayerConnected += OnPlayerConnected;
+            events.OnPlayerDisconnected += OnPlayerDisconnected;
+        }
         events.OnPlayerJoinedArea += OnPlayerJoinedArea;
         events.OnPlayerLeftArea += OnPlayerLeftArea;
         logger.LogInformation("[QuestSync] Loaded {Quests} quests / {Stages} stages from the token map. Auto sync is {Auto}. Progress from: {Source}. State file: {Path}",
@@ -232,8 +253,12 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
 
     private void Stop()
     {
+        admission.Admitted -= OnPlayerConnected;
+        admission.Departed -= OnPlayerDisconnected;
         events.OnPlayerConnected -= OnPlayerConnected;
         events.OnPlayerDisconnected -= OnPlayerDisconnected;
+        _players.Clear();
+        _accounts.Clear();
         events.OnPlayerJoinedArea -= OnPlayerJoinedArea;
         events.OnPlayerLeftArea -= OnPlayerLeftArea;
         SaveState();
@@ -242,6 +267,7 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
     private void OnPlayerConnected(Player joined, Guid readyMId)
     {
         var view = _players[joined.PlayerId] = new PlayerView();
+        _accounts.Remove(joined.PlayerId);
         if (readyMId == Guid.Empty)
             return;
         var account = readyMId.ToString("N");
@@ -267,8 +293,9 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
             _dirty = true;
         }
         view.Fresh = NewCharacters.Contains(account);
+        if (config.NativeCampaign && _dirty) SaveState();
         if (view.Fresh)
-            logger.LogInformation("[QuestSync] Player {Account}: a new character. Setting it up once they are in (menus, starter kit).", account);
+            logger.LogInformation("[QuestSync] Player {Account}: a new character. Waiting for character creation.", account);
     }
 
     private void OnPlayerDisconnected(Player gone, Guid _, LiteNetLib.DisconnectReason __)
@@ -284,6 +311,9 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
     /// </summary>
     public void TakePresetStages(PlayerView view)
     {
+        // No Aleswell preset in native campaigns. A newly joined player must
+        // never remove quest stages the group has already earned.
+        if (config.NativeCampaign) return;
         var now = view.Stages.Where(s => Map.IsShared(s.Quest)).ToHashSet();
         if (now.SetEquals(PresetStages))
             return;
@@ -305,14 +335,22 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
             view.StartedFresh = done;
         }
         if (_accounts.TryGetValue(id, out var account) && NewCharacters.Remove(account))
+        {
             _dirty = true;
+            if (config.NativeCampaign) SaveState();
+        }
     }
 
-    private void OnPlayerJoinedArea(PlayerId playerId, AreaId area) => View(playerId).Area = area;
-
-    private void OnPlayerLeftArea(PlayerId playerId, AreaId area)
+    // This compatibility branch is for one campaign in the main dimension only.
+    private void OnPlayerJoinedArea(PlayerId playerId, FullAreaId area)
     {
-        if (_players.TryGetValue(playerId, out var view) && view.Area is { } a && a.Equals(area))
+        if (View(playerId) is { } view)
+            view.Area = area.Dimension == DimensionId.Main ? area.Area : null;
+    }
+
+    private void OnPlayerLeftArea(PlayerId playerId, FullAreaId area)
+    {
+        if (area.Dimension == DimensionId.Main && _players.TryGetValue(playerId, out var view) && view.Area is { } a && a.Equals(area.Area))
             view.Area = null;
     }
 
@@ -342,10 +380,15 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
         {
             var playerId = main.PlayerId;
             var view = View(playerId);
+            if (view is null || (config.NativeCampaign && view.Area is null)) continue;
             view.InDialogue = main.InDialogue;
             view.InCombat = main.InCombat;
 
             var snap = Read(main, view.ModIndex);
+            // On reconnect, the previous live session may have left CQSAllow
+            // switches in the pack. Verify removal on the NEXT snapshot before
+            // waking the plugin. A failed removal must not unlock replay.
+            bool replaySafe = !config.NativeCampaign || NativeQuestPolicy.ClearForReplay(Map, snap.Own);
             if (snap.ModIndex is null)
             {
                 if (!view.WarnedNoPlugin)
@@ -384,20 +427,29 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
                     view.Phase = Phase.Handshake;
                     // The switches must be in place before the plugin starts replaying, which the bump allows.
                     ApplySwitches(main, view);
-                    Bump(main, view);
+                    if (replaySafe) Bump(main, view);
                     break;
 
-                case Phase.Handshake when snap.Ack > view.AckAtFirstLook:
+                case Phase.Handshake when snap.Ack > view.AckAtFirstLook && replaySafe && view.Bumps > 0:
                     view.Phase = Phase.Restoring;
                     view.AckSeenAt = _clock;
                     break;
 
-                case Phase.Handshake when _clock - view.LastBumpAt > BumpEverySeconds:
+                case Phase.Handshake when !replaySafe:
+                    break;
+
+                case Phase.Handshake when view.Bumps == 0 || _clock - view.LastBumpAt > BumpEverySeconds:
                     // Quest scripts don't run on the loading screen: only count bumps once the player is in the world.
                     if (view.Area is null)
                         view.Bumps = 0;
                     if (view.Bumps < MaxBumps)
                         Bump(main, view);
+                    else if (config.NativeCampaign)
+                    {
+                        if (!view.HandshakeWarned)
+                            logger.LogWarning("[QuestSync] Waiting for a plugin acknowledgement. Check CoopQuestSync.esp.");
+                        view.HandshakeWarned = true;
+                    }
                     else
                     {
                         logger.LogWarning("[QuestSync] {Player}: the plugin never answered the handshake. Syncing without restoring.", Nickname(playerId));
@@ -415,11 +467,13 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
                     view.RestoreStartedAt = _clock;
                     logger.LogInformation("[QuestSync] {Player}: restoring {Count} stage(s) after joining.", Nickname(playerId), snap.Stages.Count);
                 }
-                else if (view.Baseline is not null && (snap.Busy == 0 || _clock - view.RestoreStartedAt > MaxRestoreSeconds))
+                else if (view.Baseline is not null && (snap.Busy == 0 || (!config.NativeCampaign && _clock - view.RestoreStartedAt > MaxRestoreSeconds)))
                 {
                     if (snap.Busy > 0)
                         logger.LogWarning("[QuestSync] {Player}: restore is taking too long; finishing it now.", Nickname(playerId));
-                    if (config.UndoReplayRewards)
+                    // Native mode prevents reward commands in the ESP. Reverting an
+                    // entire inventory diff could delete real pickups or crafted items.
+                    if (config.UndoReplayRewards && !config.NativeCampaign)
                         Revert(main, view.Baseline, snap.Items);
                     view.SkipItemDiff = true;
                     view.Baseline = null;
@@ -460,10 +514,12 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
             }
 
             foreach (var stage in snap.Stages)
-                if (!view.Stages.Contains(stage))
+                if (!view.Stages.Contains(stage) || (config.NativeCampaign && nowReady.Any(m => m.PlayerId == main.PlayerId)))
                 {
                     logger.LogInformation("[QuestSync] {Player}: has {Stage}{Note}", Nickname(playerId), stage, view.Phase == Phase.Ready ? " (new)" : "");
-                    newlyDone.Add((playerId, stage, view.Phase == Phase.Ready && snap.Busy == 0));
+                    if (!config.NativeCampaign || view.Phase == Phase.Ready)
+                        newlyDone.Add((playerId, stage, view.Phase == Phase.Ready && snap.Busy == 0 &&
+                            (!config.NativeCampaign || (view.NativeLive && !view.CatchingUp))));
                 }
             foreach (var stage in view.Stages)
                 if (!snap.Stages.Contains(stage))
@@ -486,6 +542,7 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
         {
             if (_players.TryGetValue(from, out var fresh) && fresh.Fresh)
             {
+                if (config.NativeCampaign) continue;
                 // The party's progress waits for a fresh character, so whatever they have came with the preset start.
                 if (Map.IsShared(stage.Quest) && PresetStages.Add(stage))
                 {
@@ -521,6 +578,20 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
                 if (!_players.TryGetValue(main.PlayerId, out var view) || view.Phase != Phase.Ready)
                     continue;
                 var joining = nowReady.Any(m => m.PlayerId == main.PlayerId);
+                if (config.NativeCampaign)
+                {
+                    if (view.Area is null || !_accounts.ContainsKey(main.PlayerId))
+                    {
+                        view.PendingPush = true;
+                        continue;
+                    }
+                    joining |= !view.NativeLive;
+                    if (view.CatchingUp)
+                    {
+                        view.PendingPush |= sharedChanged;
+                        continue;
+                    }
+                }
                 // Still in the intro (or about to choose a start): no shared stages yet. MQ02 25 stops the intro, and
                 // the party's progress would land in the prison. The catch-up runs once they are out of the sewers.
                 if (HoldsForIntro(view))
@@ -543,7 +614,7 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
                 }
                 if (!(joining || sharedChanged || view.PendingPush))
                     continue;
-                if (Settings.HoldDuringDialogue && view.InDialogue && !joining)
+                if (Settings.HoldDuringDialogue && view.InDialogue && (!joining || config.NativeCampaign))
                 {
                     view.PendingPush = true;
                     continue;
@@ -551,12 +622,18 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
                 view.PendingPush = false;
                 if (joining)
                 {
+                    if (config.NativeCampaign) view.NativeLive = true;
                     view.CatchingUp = true;
                     view.CatchUpSawBusy = false;
                     view.CatchUpStartedAt = _clock;
                     ApplySwitches(main, view);
                 }
                 var pushed = PushMissing(main, view);
+                if (config.NativeCampaign && joining && pushed == 0)
+                {
+                    view.CatchingUp = false;
+                    ApplySwitches(main, view);
+                }
                 if (pushed > 0)
                     logger.LogInformation("[QuestSync] {Player}: pushed {Count} shared stage(s).", Nickname(main.PlayerId), pushed);
             }
@@ -609,7 +686,9 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
             return;
         var phase = view.Phase != Phase.Ready ? "rejoin" : view.CatchingUp ? "join" : "live";
         foreach (var (category, local) in Map.AllowLocalIds)
-            Ensure(main, view, slot, local, Settings.Allowed(phase, category));
+            Ensure(main, view, slot, local, config.NativeCampaign
+                ? NativeQuestPolicy.Permit(Settings, view.Phase != Phase.Ready, !view.NativeLive || view.CatchingUp, category)
+                : Settings.Allowed(phase, category));
         if (Map.FreezeLocalId != 0)
             Ensure(main, view, slot, Map.FreezeLocalId, view.WantFrozen);
     }
@@ -635,6 +714,7 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
     /// <summary>Gives an item (game form id) to every other ready player. onlyIfMissing: only those who have none.</summary>
     public int ShareItem(PlayerId from, uint formId, int count, bool onlyIfMissing)
     {
+        if (config.NativeCampaign) return 0;
         var given = 0;
         foreach (var main in entities.Query<MainCharacter>())
         {
@@ -659,7 +739,7 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
         {
             var entry = main.GetItems(i);
             uint formId = entry.FormId.FormId;
-            if (entry.Count <= 0 || formId >> 24 == 0xFF)
+            if (entry.Count <= 0 || formId == 0 || formId >> 24 == 0xFF)
                 continue;
             raw[formId] = raw.GetValueOrDefault(formId) + entry.Count;
             if (slot is null && (formId & 0x00FFFFFF) == Map.BeaconLocalId && formId >> 24 != 0x00)
@@ -729,6 +809,7 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
     /// </summary>
     public bool AddShared(QuestStage stage)
     {
+        if (config.NativeCampaign && !Map.TryGetToken(stage, out _)) return false;
         if (!Map.IsShared(stage.Quest) || PresetStages.Contains(stage))
             return false;
         if (!Shared.TryGetValue(stage.Quest, out var set))
@@ -765,6 +846,8 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
     public bool PushOne(MainCharacter main, QuestStage stage)
     {
         if (!_players.TryGetValue(main.PlayerId, out var view) || view.Phase != Phase.Ready)
+            return false;
+        if (config.NativeCampaign && (view.Area is null || !view.NativeLive || view.CatchingUp || HoldsForIntro(view)))
             return false;
         // Given on purpose after a reset of its quest: the server stops taking this stage's token (2026-11-14: the
         // push after a reset reached nobody, because the whole quest stayed taken until the player rejoined).
@@ -1001,10 +1084,12 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
     {
         try
         {
-            if (!File.Exists(StatePath))
-                return;
-            var text = File.ReadAllText(StatePath);
+            string text;
+            try { text = File.ReadAllText(StatePath); }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
             using var doc = JsonDocument.Parse(text);
+            if (config.NativeCampaign) NativeQuestPolicy.ValidateProgress(doc.RootElement, Map);
             StateFile state;
             if (doc.RootElement.TryGetProperty("Shared", out _))
                 state = JsonSerializer.Deserialize<StateFile>(text) ?? new();
@@ -1049,11 +1134,14 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
         catch (Exception e)
         {
             logger.LogWarning("[QuestSync] Could not read {Path}: {Error}", StatePath, e.Message);
+            if (config.NativeCampaign)
+                throw new InvalidDataException("Refusing to replace unreadable campaign progress.", e);
         }
     }
 
     private void SaveState()
     {
+        if (!_stateLoaded) return;
         try
         {
             var state = new StateFile
@@ -1071,13 +1159,12 @@ public sealed partial class QuestTokenSync(IEntities entities, IServerEvents eve
                 ClosedGates = ClosedGates.ToArray(),
                 PresetStages = PresetStages.GroupBy(s => s.Quest).ToDictionary(g => g.Key, g => g.Select(s => s.Stage).Order().ToArray()),
             };
-            var tmp = StatePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true }));
-            File.Move(tmp, StatePath, overwrite: true);
+            NativeQuestPolicy.Write(StatePath, state);
             _dirty = false;
         }
         catch (Exception e)
         {
+            _dirty = true;
             logger.LogWarning("[QuestSync] Could not write {Path}: {Error}", StatePath, e.Message);
         }
     }

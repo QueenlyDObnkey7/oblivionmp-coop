@@ -212,7 +212,7 @@ public sealed partial class HiddenActors(IEntities entities, QuestTokenSync sync
                 if (list is null)
                     continue;
                 var cellId = interior ? OblivionCellIds.Interior : OblivionCellIds.Exterior(cell.GetProperty("X").GetInt32(), cell.GetProperty("Y").GetInt32());
-                var key = new FullCellId(new AreaId(areaId), cellId);
+                var key = new FullCellId(FullAreaId.InMain(new AreaId(areaId)), cellId);
                 if (byCell.TryGetValue(key, out var existing))
                     existing.AddRange(list);
                 else

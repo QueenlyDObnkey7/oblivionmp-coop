@@ -50,6 +50,14 @@ public sealed partial class FreshCharacter(IEntities entities, QuestTokenSync sy
 
     private void Start()
     {
+        // Native campaigns load the actual prison start. NewStart owns the entire
+        // sequence. A late/missing plugin must never trigger removal of equipment
+        // or the preset-character teleport while the player waits in the cell.
+        if (config.NativeCampaign)
+        {
+            PlayerSaves.IndexCampaignSaves();
+            return;
+        }
         _kit = NewStart.ParseKit(config.StarterKitItems, logger);
         sync.Passed += OnPassed;
     }

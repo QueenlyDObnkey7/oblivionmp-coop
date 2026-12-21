@@ -1066,7 +1066,12 @@ local function hookHud()
 end
 
 -- Everything that touches the game, in one go, on the game thread.
+-- Load once. All UE calls stay on the regular game-thread job.
+local loaded, err = pcall(dofile, FOLDER .. "Scripts\\opening.lua")
+if not loaded then log("opening unavailable: " .. tostring(err)) end
+
 function S.gameJob()
+    if S.openingTick then pcall(S.openingTick) end
     collectgarbage("step", 0)
     if collectgarbage("count") > GC_LIMIT then
         collectgarbage("collect")

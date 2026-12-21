@@ -80,7 +80,7 @@ public sealed partial class TextLearning(IServerEvents events, QuestTokenSync sy
             return;
         }
         var view = sync.View(player);
-        if (view.Language == language)
+        if (view is null || view.Language == language)
             return;
         view.Language = language;
         logger.LogInformation("[QuestSync] {Player}'s game runs in {Language}. The server has {Missing} of the mod's {Wanted} texts still to learn in it.",

@@ -1,9 +1,72 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Red Diamond Presents · OBMP Co-op</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script></head><body>
-<div id="splash" aria-label="Red Diamond presents OBMP Co-op" role="region"><img src="crest.svg" alt=""><img class="wordmark" src="red-diamond-wordmark.webp" alt="Red Diamond"><p>Presents</p><h1>OBMP CO-OP</h1><button id="continue" type="button">Continue <kbd>Enter</kbd></button></div>
-<main id="lobby" hidden><header><img src="crest.svg" alt=""><div><img class="header-wordmark" src="red-diamond-wordmark.webp" alt="Red Diamond"><strong>OBMP CO-OP</strong></div><small id="mode">LOCAL PROTOTYPE</small></header>
-<section class="hero"><p class="label">THE CAMPAIGN LOBBY</p><h1>Return to Cyrodiil.</h1><p>Pick up where your party left off, or start a new adventure together.</p><button id="new">＋ New Campaign</button> <button class="plain" id="join-code">Join with Code</button></section>
-<section class="library" aria-labelledby="heading"><div class="section-head"><h2 id="heading">Saved Campaigns</h2><button class="plain" id="refresh">Refresh</button></div><p id="status" role="status"></p><ul id="rooms"></ul></section>
-<section class="library" aria-labelledby="open-heading"><h2 id="open-heading">Open Campaigns</h2><p id="open-status"></p><ul id="open-rooms"></ul></section>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Oblivion CO-OP · Presented by Red Diamond RP</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <section id="splash" aria-labelledby="game-title">
+    <div class="seal" aria-hidden="true">
+      <svg viewBox="-160 -160 320 320" fill="none" stroke="currentColor">
+        <defs>
+          <g id="ray">
+            <path d="M0 -148 5 -101 0 -91 -5 -101Z M0 -126V-103"/>
+            <path d="M0 -95Q7 -70 27 -66Q7 -59 0 -40Q-7 -59 -27 -66Q-7 -70 0 -95Z"/>
+            <path d="M0 -100Q23 -81 38 -92Q23 -70 30 -56L0 -90 -30 -56Q-23 -70 -38 -92Q-23 -81 0 -100Z"/>
+          </g>
+          <g id="quarter">
+            <use href="#ray"/>
+            <use href="#ray" transform="rotate(45) scale(.85)"/>
+            <path d="M0 -109Q39 -103 77 -77Q103 -39 109 0M0 -118A118 118 0 0 1 118 0"/>
+            <path d="M0 -121L3 -115 0 -109 -3 -115Z" transform="rotate(22.5)" fill="currentColor"/>
+          </g>
+        </defs>
+        <circle r="124" stroke-dasharray="1 4"/>
+        <circle r="112"/><circle r="85" stroke-width="3"/>
+        <circle r="78"/><circle r="62"/><circle r="52"/>
+        <use href="#quarter"/><use href="#quarter" transform="rotate(90)"/>
+        <use href="#quarter" transform="rotate(180)"/><use href="#quarter" transform="rotate(270)"/>
+      </svg>
+      <img src="crest.svg" alt="">
+    </div>
+    <div class="splash-type">
+      <h1 id="game-title">Oblivion <span>CO-OP</span></h1>
+      <p>Presented by <b>Red Diamond RP</b></p>
+    </div>
+    <button id="continue" type="button">Continue <kbd>Enter</kbd></button>
+    <div class="credit">Co-op Quest Sync <span>◆</span> Nicolas (Dashrendar2507)</div>
+  </section>
+  <main id="lobby" hidden>
+    <header>
+      <img src="crest.svg" alt="">
+      <strong>Oblivion <span>CO-OP</span></strong>
+      <small id="mode">Browser preview</small>
+    </header>
+    <div id="directory">
+      <section class="hero">
+        <span class="label">Campaign lobby</span>
+        <h1>Return to<br> Cyrodiil</h1>
+        <p>Begin a new story or return to your party’s world.</p>
+        <button id="new">Create a room</button>
+        <button class="plain" id="join-code">Continue by room ID</button>
+        <p class="assist">You can also enter a private invite code.</p>
+      </section>
+      <div class="shelves">
+        <section class="library" aria-labelledby="heading">
+          <div class="section-head"><h2 id="heading">Your saves</h2><button class="plain" id="refresh">Refresh</button></div>
+          <p id="status" role="status"></p>
+          <ul id="rooms"></ul>
+        </section>
+        <section class="library" aria-labelledby="open-heading">
+          <div class="section-head"><h2 id="open-heading">Public rooms</h2></div>
+          <p id="open-status"></p>
+          <ul id="open-rooms"></ul>
+        </section>
+      </div>
+    </div>
 <section class="library" id="in-room" aria-labelledby="room-name" hidden>
   <div class="room-heading">
     <p class="label" id="room-kind">CAMPAIGN ROOM</p>
@@ -11,6 +74,15 @@
     <p id="room-info" role="status"></p>
     <p id="room-invite" hidden></p>
   </div>
+  <section id="connection" aria-labelledby="connect-title" hidden>
+    <h3 id="connect-title">Connect to this room</h3>
+    <p>Note the address and password, then exit the game. Restart ReadyM and choose Direct Connect to enter this world. Keep the host running.</p>
+    <dl>
+      <dt>Room ID</dt><dd id="room-id"></dd>
+      <dt>Address</dt><dd id="address"></dd>
+      <dt>Password</dt><dd><span id="password"></span> <button class="plain" type="button" id="reveal" aria-controls="password" aria-expanded="false">Reveal</button></dd>
+    </dl>
+  </section>
   <div id="travel" hidden>
     <section class="camp">
       <p class="label">Personal camp</p>
@@ -34,7 +106,48 @@
   </div>
 </section>
 <dialog id="replace"><form method="dialog"><p class="label">Personal camp</p><h2>Move your camp here?</h2><p>This replaces your previous return point for this campaign. Your party’s camps stay where they are.</p><div class="actions"><button class="plain" value="cancel" autofocus>Cancel</button><button id="confirm" value="move">Move camp</button></div></form></dialog>
-<footer>RED DIAMOND <span>◆</span> OBLIVION MULTIPLAYER <div id="keyboard" hidden>Tab: move between controls · Enter: select · Esc: close lobby</div></footer></main>
-<dialog id="create"><form id="new-room"><p class="label">A NEW ADVENTURE</p><h2>New Campaign</h2><label for="name">Campaign name</label><input id="name" required maxlength="48" autocomplete="off" placeholder="e.g. The Kvatch Company"><label for="capacity">Party size</label><select id="capacity"><option value="2">2 players</option><option value="3">3 players</option><option value="4" selected>4 players</option></select><label for="privacy">Who can join?</label><select id="privacy"><option value="public">Anyone in the lobby</option><option value="private">Invite code only</option></select><p id="create-error" role="alert"></p><div class="actions"><button type="button" class="plain" id="cancel">Cancel</button><button>Create Campaign</button></div></form></dialog>
-<dialog id="invite"><form id="invite-form"><p class="label">JOIN THE PARTY</p><h2>Join with Code</h2><label for="code">Campaign invite code</label><input id="code" required maxlength="24" autocomplete="off"><p id="invite-error" role="alert"></p><div class="actions"><button type="button" class="plain" id="cancel-code">Cancel</button><button>Join Campaign</button></div></form></dialog>
-</body></html>
+    <footer>
+      <div class="publisher"><img src="red-diamond-wordmark.webp" alt="Red Diamond"> RP</div>
+      <div id="keyboard" hidden>Tab to navigate · Enter to select · Esc to close</div>
+    </footer>
+  </main>
+  <dialog id="create" aria-labelledby="create-title">
+    <form id="new-room">
+      <p class="label">New save</p>
+      <h2 id="create-title">Create a room</h2>
+      <label for="name">Room name</label>
+      <input id="name" required maxlength="48" autocomplete="off" placeholder="The Kvatch Company" autofocus>
+      <label for="capacity">Party size</label>
+      <select id="capacity">
+        <option value="2">2 players</option>
+        <option value="3">3 players</option>
+        <option value="4" selected>4 players</option>
+      </select>
+      <label for="privacy">Room visibility</label>
+      <select id="privacy">
+        <option value="public">Public · Anyone can join</option>
+        <option value="private">Private · Invite only</option>
+      </select>
+      <p id="create-error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="plain" id="cancel">Cancel</button>
+        <button>Create room</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="invite" aria-labelledby="invite-title">
+    <form id="invite-form">
+      <p class="label">Find your party</p>
+      <h2 id="invite-title">Continue by room ID</h2>
+      <label for="code">Room ID or private invite code</label>
+      <input id="code" required maxlength="36" autocomplete="off" spellcheck="false" autofocus>
+      <p class="assist">Joining a private room for the first time? Use the owner’s invite code.</p>
+      <p id="invite-error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="plain" id="cancel-code">Cancel</button>
+        <button>Continue</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -17,7 +17,7 @@ async function call(path, body, token){
 }
 try{
  await start();
- assert.match(await (await fetch(url)).text(), /Red Diamond presents/i);
+ assert.match(await (await fetch(url)).text(), /Presented by Red Diamond RP/i);
  const art=await fetch(url+'/red-diamond-wordmark.webp');assert.equal(art.status,200);assert.equal(art.headers.get('content-type'),'image/webp');assert.ok((await art.arrayBuffer()).byteLength>1000);
  assert.deepEqual((await call('rooms'))[1].rooms,[]);
  assert.equal((await call('create',{name:'',capacity:3}))[0],400);

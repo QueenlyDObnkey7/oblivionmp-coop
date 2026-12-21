@@ -252,6 +252,185 @@ Run("v0.2 private catalogue loads and malformed identities fail closed", t =>
     Invalid(room with { members = new[] { room.members[0], room.members[0] } });
 });
 
+Run("story hosts require membership and share one live connection across the party", t =>
+{
+    t.EnableStoryHosts();
+    var room = t.Call(Host, "create", new { name = "The Company", capacity = 3, @private = true });
+    var id = room.GetProperty("id").GetGuid();
+    var code = room.GetProperty("inviteCode").GetString()!;
+    Pending(room);
+    var request = t.HostRequest(id, capacity: 3, slot: 0);
+    Pending(t.Call(Host, "host", new { id }));
+    Check(t.HostRequest(id, 3, 0) == request, "Polling replaced an outstanding request");
+
+    t.Reject(Guest, "resume", new { id });
+    t.Reject(Guest, "host", new { id });
+    Check(t.Call(Guest, "rooms").GetProperty("rooms").GetArrayLength() == 0, "Private room leaked");
+    t.Reply(id, request);
+    Connected(t.Call(Host, "host", new { id }));
+    t.Reject(Guest, "host", new { id });
+    var guest = t.Call(Guest, "invite", new { code });
+    Check(!guest.GetRawText().Contains(code), "Guest received the owner's invitation code");
+    Pending(guest);
+    var updated = t.HostRequest(id, 3, 0, memberCount: 1);
+    Check(updated != request, "New member reused the previous connection");
+    Pending(t.Call(Guest, "host", new { id }));
+    t.Reply(id, request); // The previous heartbeat can race with the new membership write.
+    Pending(t.Call(Guest, "host", new { id }));
+    t.Reply(id, updated);
+    Connected(t.Call(Guest, "host", new { id }));
+    Connected(t.Call(Guest, "resume", new { id }));
+    Check(t.HostRequest(id, 3, 0, memberCount: 1) == updated, "Rejoining changed the accepted request");
+    foreach (int player in new[] { Host, Guest, Visitor })
+    {
+        var listing = t.Call(player, "rooms").GetRawText();
+        Check(!listing.Contains(Fixture.Password) && !listing.Contains(Fixture.Address), "Host details leaked in list");
+        Check(listing.Contains(code) == (player == Host), "Incorrect invitation visibility");
+    }
+    t.World.Accounts[Guest] = Guid.NewGuid();
+    t.Reject(Guest, "host", new { id });
+    t.Reject(Guest, "resume", new { id });
+    Check(t.World.Moves == 0, "A dedicated host request moved a player between dimensions");
+});
+
+Run("a full private host grants neither new membership nor a pending connection", t =>
+{
+    t.EnableStoryHosts();
+    var room = t.Call(Host, "create", new { name = "The Company", capacity = 2, @private = true });
+    var id = room.GetProperty("id").GetGuid();
+    var code = room.GetProperty("inviteCode").GetString()!;
+    var request = t.HostRequest(id, 2, 0);
+    t.Reply(id, request, online: 2);
+    t.Reject(Guest, "invite", new { code });
+    t.Reject(Host, "host", new { id }); // The party filled while the owner waited for a connection.
+    t.Restart();
+    t.Reply(id, request, online: 1);
+    t.Reject(Guest, "host", new { id });
+    t.Reject(Guest, "resume", new { id });
+    Check(t.Call(Guest, "rooms").GetProperty("rooms").GetArrayLength() == 0, "Full room persisted membership");
+    Pending(t.Call(Guest, "invite", new { code }));
+    t.Reply(id, t.HostRequest(id, 2, 0, memberCount: 1), online: 2);
+    t.Reject(Visitor, "invite", new { code });
+    t.Reject(Guest, "host", new { id });
+    t.Reply(id, t.HostRequest(id, 2, 0, memberCount: 1), online: 1);
+    Connected(t.Call(Guest, "host", new { id }));
+});
+
+Run("story host ports follow catalogue order across joins and restarts", t =>
+{
+    t.EnableStoryHosts();
+    var a = t.Call(Host, "create", t.NewRoom).GetProperty("id").GetGuid();
+    var b = t.Call(Guest, "create", new { name = "Weye", capacity = 4 }).GetProperty("id").GetGuid();
+    var first = t.HostRequest(a, 2, 0);
+    var second = t.HostRequest(b, 4, 1);
+    Check(first != second && a != b, "Two campaigns reused one request");
+    t.Reject(Visitor, "host", new { id = a });
+    Pending(t.Call(Visitor, "resume", new { id = a }));
+    t.Restart();
+    Pending(t.Call(Guest, "resume", new { id = b }));
+    Pending(t.Call(Visitor, "resume", new { id = a }));
+    t.HostRequest(a, 2, 0, memberCount: 1);
+    t.HostRequest(b, 4, 1);
+    Check(t.World.Moves == 0, "Host resume used a world transfer");
+});
+
+Run("pending story hosts follow the latest roster after a restart", t =>
+{
+    t.EnableStoryHosts();
+    var id = t.Call(Host, "create", new { name = "The Company", capacity = 4 }).GetProperty("id").GetGuid();
+    Pending(t.Call(Guest, "resume", new { id }));
+    var first = t.HostRequest(id, 4, 0, memberCount: 1);
+    Pending(t.Call(Visitor, "resume", new { id }));
+    var second = t.HostRequest(id, 4, 0, memberCount: 2);
+    Check(first != second, "A pending request omitted the second guest");
+    t.Restart();
+    t.Reply(id, first);
+    Pending(t.Call(Visitor, "host", new { id }));
+    t.Reply(id, second);
+    Connected(t.Call(Visitor, "host", new { id }));
+    t.WriteRequest(id, second, slot: 0, capacity: 4); // Old-format request for the owner alone.
+    t.Reject(Visitor, "host", new { id });
+    Pending(t.Call(Visitor, "resume", new { id }));
+    Check(t.HostRequest(id, 4, 0, memberCount: 2) != second, "Roster mismatch did not reissue request");
+});
+
+Run("host replies must match the room and request and be fresh", t =>
+{
+    t.EnableStoryHosts();
+    var id = t.Call(Host, "create", t.NewRoom).GetProperty("id").GetGuid();
+    var request = t.HostRequest(id, 2, 0);
+    t.Reply(id, Guid.NewGuid());
+    Pending(t.Call(Host, "host", new { id }));
+    t.Reply(id, request, otherRoom: Guid.NewGuid());
+    Pending(t.Call(Host, "host", new { id }));
+    t.Reply(id, request, ageSeconds: 16);
+    Pending(t.Call(Host, "host", new { id }));
+    t.Reply(id, t.HostRequest(id, 2, 0));
+    Connected(t.Call(Host, "host", new { id }));
+});
+
+Run("wrong host slots and expired requests cannot reuse an old connection", t =>
+{
+    t.EnableStoryHosts();
+    var id = t.Call(Host, "create", t.NewRoom).GetProperty("id").GetGuid();
+    var request = t.HostRequest(id, 2, 0);
+    t.Reply(id, request);
+    t.WriteRequest(id, request, slot: 1);
+    t.Reject(Host, "host", new { id });
+    Pending(t.Call(Host, "resume", new { id }));
+    var next = t.HostRequest(id, 2, 0);
+    Check(next != request, "Wrong slot reused its request");
+    t.WriteRequest(id, next, slot: 0, ageSeconds: 80);
+    t.Reject(Host, "host", new { id });
+    Pending(t.Call(Host, "resume", new { id }));
+    var current = t.HostRequest(id, 2, 0);
+    Check(current != next, "Expired request was not replaced");
+    t.Reply(id, next);
+    Pending(t.Call(Host, "host", new { id }));
+    t.Reply(id, current);
+    Connected(t.Call(Host, "host", new { id }));
+});
+
+Run("incomplete replies, failed launches and old online counts never report a live host", t =>
+{
+    t.EnableStoryHosts();
+    var id = t.Call(Host, "create", t.NewRoom).GetProperty("id").GetGuid();
+    var request = t.HostRequest(id, 2, 0);
+    int Online() => t.Call(Host, "rooms").GetProperty("rooms")[0].GetProperty("active").GetInt32();
+
+    t.Reply(id, request, failed: true);
+    t.Reject(Host, "host", new { id });
+    Check(Online() == 0, "Failed launch marked online");
+    t.Reply(id, request, password: "");
+    Pending(t.Call(Host, "host", new { id }));
+    Check(Online() == 0, "Incomplete connection marked online");
+    t.Reply(id, Guid.NewGuid());
+    Check(Online() == 0, "Earlier request contributed an online count");
+    t.Reply(id, request);
+    Connected(t.Call(Host, "host", new { id }));
+    Check(Online() == 1, "Live host not shown");
+    t.Reply(id, request, online: 9);
+    Check(Online() == 2, "More players listed than seats");
+    t.Reply(id, request, online: -1);
+    Check(Online() == 0, "Negative player count shown");
+    t.Reply(id, request);
+    t.World.Actual[Host] = null;
+    t.Reject(Host, "host", new { id });
+});
+
+static void Pending(JsonElement card)
+{
+    Check(card.GetProperty("preparing").GetBoolean(), "Host should still be preparing");
+    Check(!card.GetRawText().Contains(Fixture.Password) && !card.GetRawText().Contains(Fixture.Address),
+        "Pending host exposed a connection");
+}
+
+static void Connected(JsonElement card)
+{
+    Check(card.GetProperty("connection").GetString() == Fixture.Address &&
+        card.GetProperty("password").GetString() == Fixture.Password, "Incorrect host connection");
+}
+
 static void Run(string name, Action<Fixture> test, bool enabled = true)
 {
     using var fixture = new Fixture();
@@ -292,6 +471,47 @@ sealed class Fixture : IDisposable
         var routes = dir.CreateSubdirectory("travel");
         File.WriteAllText(Path.Combine(camps.FullName, $"{account:N}.json"), "{");
         File.WriteAllText(Path.Combine(routes.FullName, $"{room:N}.json"), "{");
+    }
+
+    public const string Address = "127.0.0.1:19100";
+    public const string Password = "FixtureOnly0000000000000";
+
+    public void EnableStoryHosts()
+    {
+        File.WriteAllText(Path.Combine(dir.FullName, "story-hosts"), "");
+        Restart();
+    }
+
+    public Guid HostRequest(Guid room, int capacity, int slot, int memberCount = 0)
+    {
+        var path = Path.Combine(dir.FullName, "requests", $"{room:N}.json");
+        var data = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path));
+        var request = data.GetProperty("request").GetGuid();
+        if (request == Guid.Empty || data.GetProperty("id").GetGuid() != room ||
+            data.GetProperty("capacity").GetInt32() != capacity || data.GetProperty("slot").GetInt32() != slot ||
+            (data.TryGetProperty("memberCount", out var count) ? count.GetInt32() : 0) != memberCount)
+            throw new InvalidOperationException("Incorrect room, capacity, slot or nonce");
+        return request;
+    }
+
+    public void Reply(Guid room, Guid request, int ageSeconds = 0, Guid? otherRoom = null,
+        string password = Password, bool failed = false, int online = 1)
+    {
+        var folder = dir.CreateSubdirectory("replies");
+        var path = Path.Combine(folder.FullName, $"{room:N}.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            id = otherRoom ?? room, request, connection = Address, password, online,
+            error = failed ? "Fixture launch failure" : null
+        }));
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-ageSeconds));
+    }
+
+    public void WriteRequest(Guid id, Guid request, int slot, int ageSeconds = 0, int capacity = 2)
+    {
+        var path = Path.Combine(dir.FullName, "requests", $"{id:N}.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new { id, request, capacity, slot }));
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(-ageSeconds));
     }
 
     public void Restart()

@@ -49,6 +49,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
     private readonly Dictionary<(TPlayer Player, bool Read),long> last = [];
     private readonly Dictionary<TPlayer,Session> departed = [];
     private bool enabled;
+    private StoryHosts? hosts;
 
     public void Load()
     {
@@ -71,6 +72,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                 (r.InviteCode is { } key && (key.Length != 24 || !key.All(Uri.IsHexDigit) || !codes.Add(key))))
                 throw new InvalidDataException("Invalid or ambiguous campaign catalog. Original file retained.");
         }
+        if (File.Exists(Path.Combine(root,"story-hosts"))) hosts = new(root);
         enabled = true;
     }
 
@@ -137,13 +139,31 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
         catch (Exception e) when (StorageError(e)) { s.JournalUnavailable = true; }
     }
 
+    private int Occupancy(Campaign room) =>
+        hosts?.Online(room.Id, room.Capacity, rooms.IndexOf(room), room.Members.Length)
+        ?? active.Values.Count(r => r.Room == room.Id);
+
     private object Card(Campaign room, string account, Session? session = null) => new {
         room.Id, room.Name, room.Capacity, room.Updated,
         member = room.Includes(account), inviteOnly = room.InviteCode is not null,
         inviteCode = room.Owner == account ? room.InviteCode : null,
-        active = active.Values.Count(r => r.Room == room.Id),
+        active = Occupancy(room),
         ticket = session?.Ticket, leaving = session?.Leaving ?? false
     };
+
+    private (bool,string) Story(Campaign room, string account, bool start)
+    {
+        if (hosts == null || !room.Includes(account)) return Error("Campaign not found.");
+        var response = hosts.Get(room.Id, room.Capacity, rooms.IndexOf(room), room.Members.Length, start);
+        if (response?.Error != null) return Error("Room could not start. Check the host console, then resume this save.");
+        // The room can fill between a successful join request and the connection poll.
+        if (response?.Online >= room.Capacity) return Error("This party is full.");
+        return Ok(new {
+            room.Id, room.Name, room.Capacity, room.Updated, member=true, inviteOnly = room.InviteCode != null,
+            inviteCode = room.Owner == account ? room.InviteCode : null,
+            preparing = response == null, connection = response?.Connection, password = response?.Password
+        });
+    }
 
     private static (bool, string) Ok(object result) => (true, JsonSerializer.Serialize(result, Json));
     private static (bool, string) Error(string message) => (false, message);
@@ -181,7 +201,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
             return Error("Waiting for the ReadyM account.");
         string account = accountId.ToString();
         if (payload is null || payload.Length > 512) return Error("Invalid request size.");
-        bool read = action is "rooms" or "arrival";
+        bool read = action is "rooms" or "arrival" or "host";
         long now = world.Now;
         if (last.TryGetValue((player,read), out var previous) && now-previous < (read ? 150 : 350))
             return Error("Please wait a moment and try again.");
@@ -245,6 +265,13 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                 }
                 return Status(player, session);
             }
+            if (action == "host")
+            {
+                var memberRoom = rooms.Find(r => r.Id == req.Id && r.Includes(account));
+                if (memberRoom == null || hosts == null || !world.Present(player, world.Main))
+                    return Error("Campaign not found.");
+                return Story(memberRoom,account,false);
+            }
             if (action is not ("create" or "resume" or "invite")) return Error("Unknown lobby action.");
             if (session != null || active.Values.Any(r => r.Account == accountId))
                 return Error("Leave the active campaign before switching.");
@@ -271,7 +298,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                         string.Equals(key,code,StringComparison.OrdinalIgnoreCase)) : null)
                     : rooms.Find(r => r.Id == req.Id && (r.InviteCode is null || r.Includes(account)));
                 if (saved == null) return Error(action == "invite" ? "Invite code not found." : "Campaign not found.");
-                if (active.Values.Count(r => r.Room == saved.Id) >= saved.Capacity) return Error("This party is full.");
+                if (Occupancy(saved) >= saved.Capacity) return Error("This party is full.");
                 bool member = saved.Includes(account);
                 if (!member && saved.Members.Length >= 32) return Error("This campaign has reached its member limit.");
                 room = saved with {
@@ -280,6 +307,7 @@ internal sealed class CampaignRooms<TPlayer,TDimension>(string root, ICampaignWo
                 };
                 Save(rooms.Select(r => r.Id == room.Id ? room : r).ToList());
             }
+            if (hosts != null) return Story(room,account,true);
             var dimension = world.Resolve(room.Id);
             if (EqualityComparer<TDimension>.Default.Equals(dimension, world.Main) ||
                 active.Values.Any(s => s.Room != room.Id && EqualityComparer<TDimension>.Default.Equals(s.Dimension, dimension)))

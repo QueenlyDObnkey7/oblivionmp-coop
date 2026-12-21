@@ -22,7 +22,13 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   const click=id=>page.locator('#'+id).click();
   const shown=id=>page.locator('#'+id).waitFor({state:'visible'});
+  const capture=async name=>{
+    if(process.env.COOP_STORY_DIR) await page.screenshot({path:join(process.env.COOP_STORY_DIR,name+'.png'),fullPage:true});
+  };
   await page.goto(url);
+  assert.match(await page.textContent('#game-title'),/Oblivion CO-OP/);
+  assert.match(await page.textContent('.credit'),/Nicolas \(Dashrendar2507\)/);
+  await capture('story-splash');
   await page.keyboard.press('Enter');
   await page.getByText(/No saved campaigns/).waitFor();
   await click('new');
@@ -39,7 +45,15 @@ try {
   assert.equal(await page.isVisible('#replace'),false);
   await click('leave');
   await shown('new');
-  await page.getByRole('button',{name:'Resume Campaign'}).click();
+  await page.locator('#rooms button').waitFor();
+  const roomId=(await page.innerText('#rooms code')).split(' ').at(-1);
+  await capture('story-rooms');
+  await click('join-code');
+  await page.fill('#code','bad-id');
+  await page.click('#invite-form button:not([type=button])');
+  await page.getByText(/Enter the full room ID/).waitFor();
+  await page.fill('#code',roomId.toUpperCase());
+  await page.click('#invite-form button:not([type=button])');
   await shown('return');
   assert.equal(await page.locator('#recent li').count(),3);
   if(process.env.COOP_SCREENSHOT) {
@@ -59,7 +73,7 @@ try {
 
   // Simulate CEF over the actual page. No test bridge is shipped in the mod.
   await page.addInitScript(()=>{
-    const room={id:'x',name:'Test Company',ticket:'one',capacity:3,member:true,active:1};
+    const room={id:'cc109835-df96-423a-9fb4-0d458dbe7152',name:'The Kvatch Company',ticket:'one',capacity:3,member:true,active:1};
     const state=window.testGame={current:null,ready:false,closing:0,leaving:false,canReturn:false};
     window.readym={
       onCampaignReply(cb){state.reply=cb;},onCampaignFocus(cb){state.focus=cb;},
@@ -68,6 +82,15 @@ try {
       sendCampaignRequest(id,action,payload){
         let data;
         if(action==='rooms') data={rooms:[room],current:state.current};
+        else if(state.external) {
+          if(action==='resume') data={...room,preparing:true};
+          else if(action==='host'){
+            if(JSON.parse(payload).id!==room.id) throw new Error('Missing room ID');
+            state.calls++;
+            if(state.fail) return state.reply(id,false,'Test preparation failed.');
+            data={...room,connection:'127.0.0.1:19100',password:'demo-secret'};
+          } else throw new Error('Unexpected external action '+action);
+        }
         else if(action==='resume') data=state.current=room;
         else {
           if(JSON.parse(payload).ticket!==room.ticket) throw new Error('Missing ticket');
@@ -84,7 +107,7 @@ try {
   });
   await page.reload();
   await click('continue');
-  await page.getByRole('button',{name:'Resume Campaign'}).click();
+  await page.locator('#rooms button').click();
   await page.waitForFunction(()=>testGame.polled);
   assert.equal(await page.isVisible('#leave'),false);
   assert.equal(await page.evaluate(()=>testGame.closing),0);
@@ -99,6 +122,31 @@ try {
   await page.waitForFunction(()=>testGame.dismissed);
   await page.evaluate(()=>{testGame.current=null;testGame.focus(true);});
   await shown('new');
+  await page.evaluate(()=>{testGame.external=true;testGame.calls=0;testGame.fail=true;});
+  await page.locator('#rooms button').click();
+  await shown('retry');
+  assert.equal(await page.textContent('#room-error'),'Test preparation failed.');
+  await page.evaluate(()=>testGame.fail=false);
+  await click('retry');
+  await shown('connection');
+  assert.match(await page.textContent('#connection'),/exit the game.*Direct Connect/i);
+  assert.equal(await page.textContent('#room-id'),'cc109835-df96-423a-9fb4-0d458dbe7152');
+  assert.equal(await page.textContent('#address'),'127.0.0.1:19100');
+  assert.equal(await page.textContent('#password'),'••••••••');
+  await click('reveal');
+  assert.equal(await page.textContent('#password'),'demo-secret');
+  await click('reveal');
+  await page.setViewportSize({width:1280,height:800});
+  await capture('story-connect');
+  await click('leave');
+  await page.locator('#rooms button').click();
+  await shown('leave');
+  await click('leave');
+  await shown('new');
+  await page.waitForTimeout(1650);
+  assert.equal(await page.evaluate(()=>testGame.calls),2);
+  assert.equal(await page.isVisible('#connection'),false);
+  console.log('PASS dedicated room: ID polling, failed host, retry, hidden password, no stale poll or dimension leave.');
   assert.deepEqual(errors,[]);
   console.log('PASS mock CEF: loading gate, confirmed close, Alt+L re-focus, delayed leave, Esc and reopen.');
 } finally {

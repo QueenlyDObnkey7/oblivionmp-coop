@@ -10,5 +10,6 @@
     <Compile Include="../readym/Server/CampaignRooms.cs" Link="CampaignRooms.cs" />
     <Compile Include="../readym/Server/CampaignJournal.cs" Link="CampaignJournal.cs" />
     <Compile Include="../readym/Server/PersonalCamp.cs" Link="PersonalCamp.cs" />
+    <Compile Include="../readym/Server/StoryHosts.cs" Link="StoryHosts.cs" />
   </ItemGroup>
 </Project>

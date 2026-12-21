@@ -13,6 +13,9 @@ public sealed partial class QuestSyncConfig
     /// </summary>
     public bool AutoSync { get; set; } = true;
 
+    /// <summary>Use the story start on a dedicated host with its own world, player saves and quest journal.</summary>
+    public bool NativeCampaign { get; set; } = false;
+
     /// <summary>
     /// When a player rejoins, the plugin replays their own stages, and each stage's script runs again: rewards are
     /// handed out again and quest items are taken again. When on, the server puts the inventory back the way it was

@@ -13,6 +13,26 @@ internal static class PlayerSaves
     private static readonly TimeSpan JustMade = TimeSpan.FromMinutes(2);
 
     private static string? _saves;
+    private static HashSet<Guid>? _atStartup;
+
+    // ReadyM 1.3 may create its player file before OnPlayerConnected. Inspect this
+    // dedicated host once, before accepting connections. Never use a file age
+    // heuristic for campaign characters (a recently restored backup is still a save).
+    public static void IndexCampaignSaves()
+    {
+        var folder = Path.Combine(Directory.GetCurrentDirectory(), "saves", "players");
+        var found = new HashSet<Guid>();
+        if (Directory.Exists(folder))
+        {
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                var name = Path.GetFileName(file).Split('.')[0];
+                if (name.StartsWith("player_", StringComparison.OrdinalIgnoreCase)) name = name[7..];
+                if (Guid.TryParse(name, out var id)) found.Add(id);
+            }
+        }
+        _atStartup = found;
+    }
 
     /// <summary>
     /// Whether the account's character is brand new. <paramref name="known"/>: the account joined this server before
@@ -20,6 +40,8 @@ internal static class PlayerSaves
     /// </summary>
     public static bool IsBrandNew(Guid account, bool known, ILogger logger)
     {
+        if (_atStartup is { } existing)
+            return account != Guid.Empty && !known && !existing.Contains(account);
         var saves = Folder();
         if (saves is null)
         {
@@ -53,7 +75,10 @@ internal static class PlayerSaves
         var saves = Folder();
         if (saves is null)
             return null;
-        return !File.Exists(Path.Combine(saves, "world", "global.sav")) && !File.Exists(Path.Combine(saves, "world.sav"));
+        return !File.Exists(Path.Combine(saves, "world", "global.sav"))
+            && !File.Exists(Path.Combine(saves, "world", "global.sav.bak"))
+            && !File.Exists(Path.Combine(saves, "world", "dimension.sav"))
+            && !File.Exists(Path.Combine(saves, "world.sav"));
     }
 
     /// <summary>The server's saves folder: in the folder it runs in, or above the mod's own folder.</summary>

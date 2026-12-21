@@ -55,6 +55,99 @@ public sealed partial class NewStart(IEntities entities, QuestTokenSync sync, In
 
     private TokenMap Map => sync.Map;
 
+    // A pass can see the same transient PlayerId reused after a disconnect.
+    // Bind the request to the exact connected view and discard stale acknowledgements.
+    private sealed class CampaignAttempt(QuestTokenSync.PlayerView view)
+    {
+        internal readonly QuestTokenSync.PlayerView View = view;
+        internal readonly string Ticket = Guid.NewGuid().ToString("N");
+        internal bool Closed;
+    }
+    private readonly Dictionary<PlayerId, CampaignAttempt> _creation = new();
+    private readonly Dictionary<PlayerId, QuestTokenSync.PlayerView> _visits = new();
+
+    private void CreationClosed(PlayerId id, string ticket)
+    {
+        if (_creation.TryGetValue(id, out var request) && request.Ticket == ticket &&
+            sync.Players.TryGetValue(id, out var view) && ReferenceEquals(view, request.View))
+            request.Closed = true;
+    }
+
+    private void AskCreator(PlayerId id, QuestTokenSync.PlayerView view, bool prison)
+    {
+        var request = _creation[id] = new(view);
+        rpc.SendCampaignCreation(id, request.Ticket, prison);
+        logger.LogInformation("[QuestSync] Requested campaign creation at {Place}.", prison ? "Imperial Prison" : "sewer exit");
+    }
+
+    private bool CampaignStart(MainCharacter main, QuestTokenSync.PlayerView view, uint slot, int offer, int prison, int done, int kit)
+    {
+        var id = main.PlayerId;
+        if (!_visits.TryGetValue(id, out var previous) || !ReferenceEquals(previous, view))
+        {
+            _visits[id] = view;
+            _creation.Remove(id);
+            _told.Remove(id);
+            _inSewers.Remove(id);
+        }
+        if (_creation.TryGetValue(id, out var request))
+        {
+            if (request.Closed && view.Area != null && !main.IsDead)
+            {
+                _creation.Remove(id);
+                sync.CharacterSetUp(id, done: true);
+                logger.LogInformation("[QuestSync] Character menus closed. Tutorial progress remains in the game.");
+            }
+            return true;
+        }
+
+        // On a world load the intro count can briefly lag the durable sewer-exit
+        // token. A completed character never needs a start offer or a skip token.
+        if (view.Intro != 0 && view.Stages.Contains(new QuestStage("MQ01", 88)))
+        {
+            if (view.Fresh) sync.CharacterSetUp(id, done: false);
+            return true;
+        }
+        // The ESP starts the intro again on a partial rejoin, but its shared NPCs
+        // cannot perform twice. Let its existing rejoin logic finish the transition.
+        // Do NOT add CQSStartPrison on a fresh visit. The ESP interprets that as
+        // "returned to the prison", skipping directly to the sewer gate.
+        if (!view.Fresh && view.Intro == 1 && prison == 0 && done == 0)
+        {
+            if (!view.StartedFresh && view.Area != null && _told.GetValueOrDefault(id) != "resuming")
+            {
+                inventories.Add(main.As<Equipment>(), new InventoryEntry(new FormId(slot << 24 | Map.StartPrisonLocalId), 1, 0));
+                Tell(id, "resuming", "{Player} returned during the intro. Continuing at the shared sewer checkpoint.");
+            }
+            _inSewers[id] = false;
+            return true;
+        }
+        if (!view.Fresh) return false;
+        if (main.Level > 1 || view.Stages.Contains(new QuestStage("MQ01", 88)))
+        {
+            // Never reopen creation over a played character.
+            sync.CharacterSetUp(id, done: false);
+            return true;
+        }
+        if (view.Area is not { } area || view.InDialogue || main.IsDead || view.Intro == 0)
+            return true;
+        if (done > 0)
+        {
+            if (GameData.AreaKey(area) != FreshCharacter.SewerExit.Area) return true;
+            _inSewers[id] = prison == 0;
+            if (kit == 0) GiveStart(main, view, slot, rejoined: prison > 0);
+            if (prison == 0) AskCreator(id, view, prison: false);
+            else sync.CharacterSetUp(id, done: false);
+            return true;
+        }
+        if (prison > 0) return true; // ESP is already taking this character to the exit.
+        if (Wanted(view) != 1) return false; // Late joiner. The ESP advances MQ01 and moves to the gate.
+        if (offer > 0) sync.Take(main, slot << 24 | Map.StartOfferLocalId, offer);
+        _inSewers[id] = false;
+        AskCreator(id, view, prison: true);
+        return true;
+    }
+
     private void Start()
     {
         if (Map.IntroLocalId == 0)
@@ -65,9 +158,14 @@ public sealed partial class NewStart(IEntities entities, QuestTokenSync sync, In
         _kit = ParseKit(config.StarterKitItems, logger);
         _newWorld = PlayerSaves.WorldIsNew() == true;
         sync.Passed += OnPassed;
+        if (config.NativeCampaign) rpc.CreationFinished += CreationClosed;
     }
 
-    private void Stop() => sync.Passed -= OnPassed;
+    private void Stop()
+    {
+        sync.Passed -= OnPassed;
+        rpc.CreationFinished -= CreationClosed;
+    }
 
     /// <summary>After every pass over the inventories, on the game loop.</summary>
     private void OnPassed()
@@ -94,6 +192,8 @@ public sealed partial class NewStart(IEntities entities, QuestTokenSync sync, In
             var prison = Count(view, Map.StartPrisonLocalId);
             var done = Count(view, Map.StartDoneLocalId);
             var kit = Count(view, Map.StartKitLocalId);
+            if (config.NativeCampaign && CampaignStart(main, view, slot, offer, prison, done, kit))
+                continue;
 
             // A player who chose the prison and rejoined during the intro also has CQSStartDone (the plugin took the
             // skip for them): they played the intro.
@@ -153,6 +253,11 @@ public sealed partial class NewStart(IEntities entities, QuestTokenSync sync, In
                     ? "{Player} is new: asking where they want to start (prison or sewer exit)."
                     : "{Player} is new: they start at the sewer exit" + (sync.Settings.NewStart == "sewers" ? "." : " (someone already left the sewers on this server)."));
         }
+        foreach (var id in _visits.Keys.Where(id => !sync.Players.ContainsKey(id)).ToList())
+        {
+            _creation.Remove(id);
+            _visits.Remove(id);
+        }
         foreach (var id in _told.Keys.Where(id => !sync.Players.ContainsKey(id)).ToList())
             _told.Remove(id);
         foreach (var id in _inSewers.Keys.Where(id => !sync.Players.ContainsKey(id)).ToList())
@@ -182,7 +287,7 @@ public sealed partial class NewStart(IEntities entities, QuestTokenSync sync, In
         var amulet = !delivered && view.Previous.GetValueOrDefault(AmuletOfKings) == 0;
         if (amulet)
             inventories.Add(equipment, new InventoryEntry(new FormId(AmuletOfKings), 1, 0));
-        var kit = sync.Settings.StarterKit ? _kit ?? [] : [];
+        var kit = sync.Settings.StarterKit && !(rejoined && config.NativeCampaign) ? _kit ?? [] : [];
         foreach (var (formId, count) in kit)
             inventories.Add(equipment, new InventoryEntry(new FormId(formId), count, 0));
         inventories.Add(equipment, new InventoryEntry(new FormId(slot << 24 | Map.StartKitLocalId), 1, 0));
@@ -198,6 +303,7 @@ public sealed partial class NewStart(IEntities entities, QuestTokenSync sync, In
                 + " Go through the gate to join your party.", ChatLineKind.System);
             return;
         }
+        if (config.NativeCampaign) return;
         _menusDue[main.PlayerId] = (DateTime.UtcNow, null);
         chat.SendTo(main.PlayerId, delivered
             ? "You start at the sewer exit. Make your character, then go through the gate. Your party has already brought the Amulet of Kings to Jauffre."

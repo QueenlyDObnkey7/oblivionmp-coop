@@ -1,10 +1,7 @@
 -- CoopQuestSyncUI: the UE4SS half of the CoopQuestSync co-op mod.
 --
--- This file loads coop.lua (next to it) once, when the game starts. The co-op mod copies a newer add-on in when the
--- player joins a server that has one, and asks for a restart of the game: the add-on doesn't reload itself while
--- the game runs any more, because that reload ran in UE4SS's background thread (2026-11-07 crashes).
---
--- It also writes running.txt in the add-on folder: a fingerprint of the main.lua and coop.lua it started with (or
+-- ReadyM mounts this add-on with the story server. It runs only from this server's modloader.
+-- It writes running.txt in the add-on folder: a fingerprint of the main.lua and coop.lua it started with (or
 -- "off"), so the co-op mod can tell that the game still runs an older add-on and keep asking for a restart.
 --
 -- A file named "off" (or "off.txt") in the add-on folder keeps the add-on from doing anything, to tell whether a
@@ -75,6 +72,9 @@ if exists(FOLDER .. "off") or exists(FOLDER .. "off.txt") then
     return
 end
 
+-- A stale request must never play the intro on an unrelated join.
+os.remove(FOLDER .. "opening.request")
+os.remove(FOLDER .. "opening.status")
 local code = read(LOGIC)
 if not code then
     writeRunning("missing")

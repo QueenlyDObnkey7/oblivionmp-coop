@@ -45,6 +45,9 @@ public sealed partial class ClientRpc(WitnessOverlay overlay, PartyTags tags, Co
 
     partial void OnChooseRace() => menus.Request(raceOnly: true);
 
+    partial void OnCampaignCreation(string ticket, bool prison) =>
+        menus.Campaign(ticket, prison, value => SendCreationFinished(value));
+
     partial void OnTextWanted(string keys) => text.ServerWants(keys);
 
     partial void OnDown(string text) => down.Set(text);

@@ -54,10 +54,10 @@ public sealed partial class ShopKeepers(IEntities entities, QuestTokenSync sync,
         }
 
         var doors = new Dictionary<uint, bool>();
-        foreach (var door in entities.Query<Door>())
+        foreach (var door in entities.Query<Door>().InDimension(DimensionId.Main))
             doors[door.RefId] = door.IsLocked;
         var masters = new Dictionary<FullCellId, PlayerId>();
-        foreach (var cell in entities.Query<CellScope>())
+        foreach (var cell in entities.Query<CellScope>().InDimension(DimensionId.Main))
             masters[cell.FullCellId] = cell.MasterClient;
         var wanted = new Dictionary<uint, (TokenMap.Shop Shop, TokenMap.ShopKeeper Keeper)>();
         foreach (var shop in Map.Shops)
@@ -67,7 +67,7 @@ public sealed partial class ShopKeepers(IEntities entities, QuestTokenSync sync,
         if (wanted.Count == 0)
             return;
         var found = new List<(Npc Npc, TokenMap.Shop Shop, TokenMap.ShopKeeper Keeper)>();
-        foreach (var npc in entities.Query<Npc>())
+        foreach (var npc in entities.Query<Npc>().InDimension(DimensionId.Main))
             if (wanted.TryGetValue(npc.RefId, out var w))
                 found.Add((npc, w.Shop, w.Keeper));
 
@@ -76,7 +76,7 @@ public sealed partial class ShopKeepers(IEntities entities, QuestTokenSync sync,
         foreach (var (npc, shop, keeper) in found)
         {
             var name = keeper.EditorId ?? $"{keeper.Ref:X8}";
-            var counter = new FullCellId(OblivionAreaIds.BuildInterior(shop.Cell), OblivionCellIds.Interior);
+            var counter = new FullCellId(FullAreaId.InMain(OblivionAreaIds.BuildInterior(shop.Cell)), OblivionCellIds.Interior);
             var now = npc.Cell;
             if (now == counter)
             {

@@ -12,6 +12,10 @@ namespace CoopQuestSync.Server;
 [RpcHandlersFor(typeof(CoopRpcContracts))]
 public sealed partial class CoopRpc
 {
+    public event Action<PlayerId, string>? CreationFinished;
+    partial void OnCreationFinished(RpcContext context, string ticket) =>
+        CreationFinished?.Invoke(context.Sender, ticket);
+
     public event Action<PlayerId>? ReviveRequested;
     public event Action<PlayerId>? GiveUpRequested;
     public event Action<PlayerId>? FollowToggled;

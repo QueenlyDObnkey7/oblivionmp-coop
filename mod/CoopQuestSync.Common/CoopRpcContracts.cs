@@ -104,6 +104,10 @@ public static partial class CoopRpcContracts
     /// </summary>
     [ServerToClient] public static partial void ChooseRace();
 
+    // Opaque per-visit ticket. Each client can acknowledge only its own pending setup.
+    [ServerToClient] public static partial void CampaignCreation(string ticket, bool prison);
+    [ClientToServer] public static partial void CreationFinished(string ticket);
+
     /// <summary>
     /// The server would like the game's text for these keys (LOC_..., one per line), in this player's language: their
     /// game looks them up (the CoopQuestSyncUI add-on asks the running game) and answers with <see cref="TextFound"/>.

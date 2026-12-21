@@ -14,8 +14,8 @@ namespace CoopQuestSync.Client;
 /// Only commands built here are written, from checked values, and the add-on only runs commands of the same shapes,
 /// so nothing the server sends can become another console command.
 ///
-/// The add-on comes with this mod (the server sends it to every player, in addon\). UE4SS starts add-ons before
-/// this mod runs, so a missing or old add-on is copied into place now and works from the next start of the game.
+/// ReadyM mounts this add-on with the current host. Do not write a permanent
+/// copy into the user's shared mod directory.
 /// </summary>
 [Service]
 public sealed partial class ConsoleBridge(IUserInterface ui, IInput input, IPlayers players, RestartNotice restart, ILogger logger)
@@ -27,45 +27,9 @@ public sealed partial class ConsoleBridge(IUserInterface ui, IInput input, IPlay
     /// <summary>Commands the server may ask for by name, with nothing of its own in them.</summary>
     private static readonly HashSet<string> Fixed = ["player.scaonactor", "player.SetCrimeGold 0"];
     private static readonly Regex VoiceId = new("^[a-z0-9_]{1,40} [a-z0-9_]{1,120}$");
-    private static readonly string[] AddonFiles = ["enabled.txt", Path.Combine("Scripts", "main.lua"), Path.Combine("Scripts", "coop.lua")];
-
-    private void Start() => InstallAddon();
-
-    /// <summary>Copies the add-on into the game's Mods folder when it is missing or older than this mod's copy.</summary>
-    private void InstallAddon()
+    private void Start()
     {
-        try
-        {
-            var source = Path.Combine(Path.GetDirectoryName(typeof(ConsoleBridge).Assembly.Location)!, "addon", "CoopQuestSyncUI");
-            if (!Directory.Exists(source))
-            {
-                logger.LogWarning("[QuestSync] No add-on in {Source} to install.", source);
-                return;
-            }
-            var changed = new List<string>();
-            foreach (var file in AddonFiles)
-            {
-                var from = Path.Combine(source, file);
-                var to = Path.Combine(Folder, file);
-                if (!File.Exists(from))
-                    continue;
-                if (File.Exists(to) && File.ReadAllBytes(to).AsSpan().SequenceEqual(File.ReadAllBytes(from)))
-                    continue;
-                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                File.Copy(from, to, overwrite: true);
-                changed.Add(file);
-            }
-            if (changed.Count == 0)
-                logger.LogInformation("[QuestSync] The CoopQuestSyncUI add-on is up to date in {Folder}.", Folder);
-            else
-                logger.LogInformation("[QuestSync] Installed the CoopQuestSyncUI add-on in {Folder} ({Files}). It starts with the next start of the game.",
-                    Folder, string.Join(", ", changed));
-            CheckRunning();
-        }
-        catch (Exception e)
-        {
-            logger.LogWarning("[QuestSync] Could not install the CoopQuestSyncUI add-on in {Folder}: {Error}", Folder, e.Message);
-        }
+        CheckRunning();
     }
 
     /// <summary>

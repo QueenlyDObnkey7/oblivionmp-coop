@@ -1,6 +1,10 @@
-# Red Diamond OBMP Co-op
+# Oblivion CO-OP · Presented by Red Diamond RP
 
-**[Open the ReadyM 1.3 campaign lobby project](red-diamond/README.md)** for the isolated multi-room test build, setup and current limits. The original single-campaign mod below shares progress server-wide. Keep it disabled on the campaign lobby host.
+**[Story Co-op v0.3.0 for ReadyM 1.3.0](red-diamond/README.md)** is a local Windows preview. Start with that guide to install a fresh lobby, create a public or private room, and continue a saved campaign by room ID. Each story room runs its own server process with its own world, players and quest progress.
+
+**Plan on two connections.** Start the lobby on `127.0.0.1:9071`, select your room, then exit the game and restart ReadyM to connect to the address on the room screen. Full multiplayer playthroughs are still unverified. Keep this preview separate from RP, the earlier dimension lobby and live saves.
+
+The [port notes](docs/READYM-1.3-PORT.md) explain how the original server-wide quest mod is isolated. The original 1.2 project and its instructions follow for historical reference.
 
 ---
 
